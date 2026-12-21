@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zakponeck.orangegba"
-    android:versionCode="9"
-    android:versionName="1.8">
+    android:versionCode="10"
+    android:versionName="1.9">
 
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
@@ -25,11 +25,11 @@
             android:name=".MultiplayerActivity"
             android:exported="false"
             android:screenOrientation="landscape"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|keyboardHidden" />
         <activity
             android:name=".EmulatorActivity"
             android:exported="false"
             android:screenOrientation="fullSensor"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|keyboardHidden" />
     </application>
 </manifest>

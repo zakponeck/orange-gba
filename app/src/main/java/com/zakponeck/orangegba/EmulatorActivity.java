@@ -62,6 +62,7 @@ public class EmulatorActivity extends Activity {
     private int framesSinceRewind = 0;
     private long frameCounter = 0;
     private ControlsView controls;
+    private FrameLayout rootView;
     private View filterOverlay;
     private View fillBackground;
     private int uiFrameCount = 0;
@@ -76,9 +77,7 @@ public class EmulatorActivity extends Activity {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = new Prefs(this);
-        setRequestedOrientation(prefs.orientacion() == 1 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                : prefs.orientacion() == 2 ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-                : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        applyOrientation();
         String path = getIntent().getStringExtra("rom");
         romFile = new File(path);
         File saveDir = new File(getFilesDir(), "saves"); saveDir.mkdirs();
@@ -107,29 +106,8 @@ public class EmulatorActivity extends Activity {
         applyScaleType();
         bitmap = Bitmap.createBitmap(frameW, frameH, Bitmap.Config.RGB_565);
         frameBuffer = ByteBuffer.allocateDirect(240 * 160 * 2).order(ByteOrder.nativeOrder());
-        int displayW = getResources().getDisplayMetrics().widthPixels;
-        int displayH = getResources().getDisplayMetrics().heightPixels;
-        FrameLayout.LayoutParams slp;
-        if (isVertical()) {
-            // Vertical tipo GBA SP: pantalla arriba, controles abajo.
-            int gameW = Math.min(displayW, displayH) - dp(36);
-            int gameH = gameW * 160 / 240;
-            slp = new FrameLayout.LayoutParams(gameW, gameH);
-            slp.topMargin = dp(54);
-        } else if (prefs.carcasaHorizontal() < Prefs.CARCASAS_HORIZONTAL.length - 1) {
-            int w = Math.max(displayW, displayH), h = Math.min(displayW, displayH);
-            RectF game = horizontalGameRect(w, h);
-            slp = new FrameLayout.LayoutParams(Math.round(game.width()), Math.round(game.height()));
-            slp.leftMargin = Math.round(game.left);
-            slp.topMargin = Math.round(game.top);
-            slp.gravity = Gravity.TOP | Gravity.LEFT;
-        } else {
-            slp = new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
-            slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        }
-        if (isVertical()) slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        root.addView(screen, slp);
+        root.addView(screen, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         filterOverlay = new View(this) {
             private final Paint linePaint = new Paint();
@@ -170,7 +148,9 @@ public class EmulatorActivity extends Activity {
         tlp.gravity = Gravity.TOP;
         root.addView(top, tlp);
 
+        rootView = root;
         setContentView(root);
+        root.post(this::relayoutScreen);
         hideSystemUi();
         startEmulation();
     }
@@ -181,6 +161,40 @@ public class EmulatorActivity extends Activity {
         return prefs.orientacion() == 1
                 || (prefs.orientacion() == 2
                 && getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT);
+    }
+
+    private void applyOrientation() {
+        // Automática = sensor completo: al voltear el celular cambia solo,
+        // sin recrear la actividad (el juego no se reinicia).
+        setRequestedOrientation(prefs.orientacion() == 1 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : prefs.orientacion() == 2 ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+    }
+
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        hideSystemUi();
+        if (rootView != null) rootView.post(this::relayoutScreen);
+    }
+
+    /** Reacomoda pantalla/carcasa/controles al tamaño actual sin tocar el núcleo. */
+    private void relayoutScreen() {
+        if (screen == null || rootView == null) return;
+        int w = rootView.getWidth(), h = rootView.getHeight();
+        if (w <= 0 || h <= 0) {
+            w = getResources().getDisplayMetrics().widthPixels;
+            h = getResources().getDisplayMetrics().heightPixels;
+        }
+        RectF game = gameRect(w, h);
+        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
+                Math.max(1, Math.round(game.width())), Math.max(1, Math.round(game.height())));
+        slp.leftMargin = Math.round(game.left);
+        slp.topMargin = Math.round(game.top);
+        slp.gravity = Gravity.TOP | Gravity.LEFT;
+        screen.setLayoutParams(slp);
+        if (fillBackground != null) fillBackground.invalidate();
+        if (filterOverlay != null) filterOverlay.invalidate();
+        if (controls != null) { controls.loadPositions(); controls.invalidate(); }
     }
 
     private Button smallButton(String text) {
@@ -842,7 +856,7 @@ public class EmulatorActivity extends Activity {
                                     .setSingleChoiceItems(Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
                                             (dd, ww) -> {
                                                 prefs.set("estiloBoton", ww);
-                                                dd.dismiss(); recreate();
+                                                dd.dismiss(); controls.invalidate(); paused = wasPaused;
                                             }).show();
                             break;
                         case 12:
@@ -863,12 +877,12 @@ public class EmulatorActivity extends Activity {
                         case 15:
                             new AlertDialog.Builder(this).setTitle("Carcasa horizontal")
                                     .setSingleChoiceItems(Prefs.CARCASAS_HORIZONTAL, prefs.carcasaHorizontal(),
-                                            (dd, ww) -> { prefs.set("carcasaHorizontal", ww); dd.dismiss(); recreate(); }).show();
+                                            (dd, ww) -> { prefs.set("carcasaHorizontal", ww); dd.dismiss(); relayoutScreen(); paused = wasPaused; }).show();
                             break;
                         case 16:
                             new AlertDialog.Builder(this).setTitle("Orientación del juego")
                                     .setSingleChoiceItems(Prefs.ORIENTACIONES, prefs.orientacion(),
-                                            (dd, ww) -> { prefs.set("orientacion", ww); dd.dismiss(); recreate(); }).show();
+                                            (dd, ww) -> { prefs.set("orientacion", ww); dd.dismiss(); applyOrientation(); if (rootView != null) rootView.post(this::relayoutScreen); paused = wasPaused; }).show();
                             break;
                         case 17:
                             prefs.set("estadoAutomatico", !prefs.estadoAutomatico());
@@ -1068,6 +1082,21 @@ public class EmulatorActivity extends Activity {
         private String controlKey(Btn b) {
             String key = prefs.perfilPorJuego() ? romFile.getName() + ":" + b.label : b.label;
             return isVertical() ? key + ":v" : key;
+        }
+
+        void loadPositions() {
+            float[][] horiz = {
+                    {0.16f,0.66f},{0.16f,0.84f},{0.07f,0.75f},{0.25f,0.75f},
+                    {0.78f,0.82f},{0.91f,0.72f},{0.10f,0.08f},{0.90f,0.08f},
+                    {0.40f,0.95f},{0.60f,0.95f},{0.84f,0.94f},{0.50f,0.08f}};
+            for (int i = 0; i < btns.length; i++) { btns[i].fx = horiz[i][0]; btns[i].fy = horiz[i][1]; btns[i].scale = 1f; }
+            if (isVertical()) applyVerticalDefaults();
+            for (Btn b : btns) {
+                String key = controlKey(b);
+                b.fx = prefs.posX(key, b.fx);
+                b.fy = prefs.posY(key, b.fy);
+                b.scale = prefs.escalaBoton(key);
+            }
         }
 
         private void applyVerticalDefaults() {

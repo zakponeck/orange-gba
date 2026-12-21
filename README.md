@@ -16,6 +16,8 @@ Interfaz propia con personalización:
   x1/x2/x4/x8, pausa, reinicio, sonido estéreo y controles multi-touch.
 - **Consola para juegos GB/GBC** elegible: automática, Game Boy, Game Boy
   Color, Game Boy Advance o Super Game Boy.
+- **Orientación sin reiniciar**: horizontal, vertical tipo GBA SP o automática
+  por sensor al voltear el celular; el juego sigue donde iba.
 - **Multijugador local (cable link)**: pantalla dividida en el mismo teléfono,
   dos instancias unidas por los drivers lockstep de mGBA (GBA y GB/GBC),
   controles táctiles para ambos y soporte de dos mandos.
