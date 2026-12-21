@@ -72,8 +72,9 @@ for item in src.infolist():
     name = item.filename
     if name.startswith('apk/lib/'):
         name = name[len('apk/'):]
-    # Librerías sin comprimir para carga directa
-    compress = zipfile.ZIP_STORED if name.endswith('.so') else zipfile.ZIP_DEFLATED
+    # Librerías y resources.arsc sin comprimir: Android 11+ rechaza
+    # instalar APKs con resources.arsc comprimido (targetSdk >= 30).
+    compress = zipfile.ZIP_STORED if name.endswith('.so') or name == 'resources.arsc' else zipfile.ZIP_DEFLATED
     out.writestr(zipfile.ZipInfo(name), data, compress_type=compress)
 out.close(); src.close()
 shutil.move('orange2.apk', 'orange.apk')
