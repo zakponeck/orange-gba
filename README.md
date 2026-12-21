@@ -13,6 +13,9 @@ Interfaz propia con personalización:
 - **Temas**: Naranja, Oscuro, AMOLED, Azul, Morado y Verde.
 - Guardado de partida (.sav) automático, 3 ranuras de estados, avance rápido
   x1/x2/x4/x8, pausa, reinicio, sonido estéreo y controles multi-touch.
+- **Multijugador local (cable link)**: pantalla dividida en el mismo teléfono,
+  dos instancias unidas por los drivers lockstep de mGBA (GBA y GB/GBC),
+  controles táctiles para ambos y soporte de dos mandos.
 
 ## Núcleo de emulación
 
@@ -91,7 +94,6 @@ la llave del proyecto (secretos `ORANGE_KEYSTORE_BASE64` /
   pantalla va arriba con carcasa tipo SP (tapa, bisagra y cuerpo) y los
   controles abajo; posiciones de botones separadas por orientación.
 
-El multijugador queda para una versión posterior.
 
 ## Crédito
 
@@ -99,3 +101,19 @@ El núcleo de emulación es **mGBA**, creado por **Jeffrey Pfau (endrift)** y
 colaboradores; todo el mérito del emulador es suyo. Orange GBA solo aporta la
 interfaz, la personalización y el puente libretro, y distribuye el núcleo sin
 modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
+
+## Novedades 1.6
+
+- **Multijugador local**: botón «🔗 Multijugador local» en la biblioteca;
+  eliges el juego del Jugador 1 y el del Jugador 2 (puede ser el mismo) y se
+  abre pantalla dividida horizontal con cable link emulado usando los drivers
+  lockstep oficiales de mGBA, tanto para GBA como para GB/GBC. No se puede
+  mezclar GBA con GB/GBC.
+- Cada mitad tiene cruceta, A/B, L/R, Select y Start táctiles multitáctil;
+  con dos mandos Bluetooth/USB el primero controla al Jugador 1 y el segundo
+  al Jugador 2. Pausa y reinicio de ambos desde ☰.
+- Guardados separados: el Jugador 1 usa su `.sav` normal y el Jugador 2 un
+  `.p2.sav`, para usar el mismo juego sin pisarse la partida.
+- El modo un jugador sigue usando el núcleo libretro sin cambios; el
+  multijugador usa una segunda librería con mGBA nativo estático. Crédito del
+  núcleo: mGBA de Jeffrey Pfau (endrift) y colaboradores, MPL-2.0.

@@ -161,6 +161,12 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp3.leftMargin = dp(8);
         actions2.addView(col, lp3);
+        Button multi = chip("🔗 Multijugador local");
+        multi.setOnClickListener(v -> startMultiplayer());
+        LinearLayout.LayoutParams lp5 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp5.leftMargin = dp(8);
+        actions2.addView(multi, lp5);
         Button logros = chip("🏆 Logros");
         logros.setOnClickListener(v -> showAchievements());
         LinearLayout.LayoutParams lp4 = new LinearLayout.LayoutParams(
@@ -338,6 +344,37 @@ public class MainActivity extends Activity {
             cell.setOnLongClickListener(v -> { romMenu(rom); return true; });
             return cell;
         }
+    }
+
+    private void startMultiplayer() {
+        File[] files = romDir.listFiles((d, n) -> {
+            String s = n.toLowerCase();
+            return s.endsWith(".gba") || s.endsWith(".gb") || s.endsWith(".gbc") || s.endsWith(".sgb");
+        });
+        if (files == null || files.length == 0) {
+            Toast.makeText(this, "Primero agrega ROMs a la biblioteca", Toast.LENGTH_LONG).show();
+            return;
+        }
+        java.util.Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        String[] names = new String[files.length];
+        for (int i = 0; i < files.length; i++) names[i] = displayName(files[i]);
+        new AlertDialog.Builder(this)
+                .setTitle("🔗 Multijugador local · elige juego del Jugador 1")
+                .setItems(names, (d, w) -> {
+                    File rom1 = files[w];
+                    new AlertDialog.Builder(this)
+                            .setTitle("Elige juego del Jugador 2")
+                            .setItems(names, (dd, ww) -> {
+                                Intent i = new Intent(this, MultiplayerActivity.class);
+                                i.putExtra("rom1", rom1.getAbsolutePath());
+                                i.putExtra("rom2", files[ww].getAbsolutePath());
+                                startActivity(i);
+                            })
+                            .setNegativeButton("Cancelar", null)
+                            .show();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     private void play(File rom) {

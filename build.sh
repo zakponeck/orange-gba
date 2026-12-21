@@ -43,6 +43,33 @@ for ABI in arm64-v8a armeabi-v7a; do
     -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
     app/src/main/cpp/orange_bridge.c \
     -o "$WORK/apk/lib/$ABI/liborange.so" -ldl -llog
+
+  echo "=== Multijugador local (mGBA nativo estático) $ABI ==="
+  cmake -S "$WORK/mgba" -B "$WORK/mgba-mp-$ABI" \
+    -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -DCOLOR_16_BIT -DCOLOR_5_6_5" \
+    -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -DCOLOR_16_BIT -DCOLOR_5_6_5" \
+    -DBUILD_LIBRETRO=OFF -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_PYTHON=OFF \
+    -DBUILD_TEST=OFF -DBUILD_SUITE=OFF -DBUILD_EXAMPLE=OFF \
+    -DBUILD_STATIC=ON -DBUILD_SHARED=OFF \
+    -DUSE_FFMPEG=OFF -DUSE_SQLITE3=OFF -DUSE_ZLIB=OFF -DUSE_PNG=OFF \
+    -DUSE_ELF=OFF -DENABLE_GDB_STUB=OFF -DENABLE_DEBUGGERS=OFF \
+    -DENABLE_SCRIPTING=OFF -DUSE_LUA=OFF -DUSE_DISCORD_RPC=OFF \
+    -DUSE_LZMA=OFF -DUSE_JSON_C=OFF -DBUILD_GL=OFF -DBUILD_GLES2=OFF -DBUILD_GLES3=OFF \
+    -DM_CORE_GB=ON -DM_CORE_GBA=ON
+  cmake --build "$WORK/mgba-mp-$ABI" -j"$(nproc)" --target mgba
+  "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" \
+    --target="$TRIPLE" -O3 -DNDEBUG -DCOLOR_16_BIT -DCOLOR_5_6_5 \
+    -DBUILD_STATIC -DENABLE_VFS -DENABLE_VFS_FD -DM_CORE_GB -DM_CORE_GBA -DUSE_PTHREADS \
+    -fPIC -shared \
+    -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+    -I"$WORK/mgba/include" -I"$WORK/mgba-mp-$ABI/include" \
+    app/src/main/cpp/orange_mp.c \
+    "$WORK/mgba-mp-$ABI/libmgba.a" \
+    -o "$WORK/apk/lib/$ABI/liborangemp.so" -lm -llog
+  "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$WORK/apk/lib/$ABI/liborangemp.so" || true
 done
 
 # 2) Recursos + manifiesto
