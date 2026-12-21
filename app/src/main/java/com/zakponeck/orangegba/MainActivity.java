@@ -22,6 +22,7 @@ import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.GridView;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -115,6 +116,26 @@ public class MainActivity extends Activity {
         sub.setPadding(dp(16), 0, dp(16), dp(10));
         root.addView(sub);
 
+        // WiFi visible sin abrir menús: dos botones grandes bajo el título.
+        LinearLayout wifiActions = new LinearLayout(this);
+        wifiActions.setOrientation(LinearLayout.HORIZONTAL);
+        wifiActions.setPadding(dp(16), 0, dp(16), dp(10));
+        Button wifiHost = chip("📶 WiFi · Crear partida");
+        wifiHost.setTextSize(15);
+        wifiHost.setMinHeight(dp(52));
+        wifiHost.setOnClickListener(v -> startWifi(true));
+        wifiActions.addView(wifiHost, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button wifiJoin = chip("📶 WiFi · Unirse");
+        wifiJoin.setTextSize(15);
+        wifiJoin.setMinHeight(dp(52));
+        wifiJoin.setOnClickListener(v -> startWifi(false));
+        LinearLayout.LayoutParams wifiLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        wifiLp.leftMargin = dp(8);
+        wifiActions.addView(wifiJoin, wifiLp);
+        root.addView(wifiActions);
+
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setPadding(dp(16), 0, dp(16), dp(10));
@@ -135,7 +156,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp2.leftMargin = dp(8);
         actions.addView(filter, lp2);
-        root.addView(actions);
+        root.addView(scrollableRow(actions));
         LinearLayout actions2 = new LinearLayout(this);
         actions2.setOrientation(LinearLayout.HORIZONTAL);
         actions2.setPadding(dp(16), 0, dp(16), dp(10));
@@ -181,7 +202,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp4.leftMargin = dp(8);
         actions2.addView(logros, lp4);
-        root.addView(actions2);
+        root.addView(scrollableRow(actions2));
 
         empty = new TextView(this);
         empty.setText("Sin juegos en esta vista.\nToca «Agregar ROMs» y elige archivos .gba, .gb, .gbc o .zip con ROMs.\n\nOrange GBA no incluye juegos: usa copias de tus propios cartuchos.");
@@ -206,6 +227,16 @@ public class MainActivity extends Activity {
 
         setContentView(root);
         refresh();
+    }
+
+    /** Fila de botones deslizable: nada queda cortado fuera de la pantalla. */
+    private HorizontalScrollView scrollableRow(LinearLayout row) {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setFillViewport(true);
+        scroll.addView(row, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return scroll;
     }
 
     private Button chip(String text) {

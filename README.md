@@ -179,3 +179,11 @@ modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
 - Corrección: el puente multijugador ahora se compila con
   `ENABLE_DIRECTORIES`, igual que libmgba, para que el diseño de
   `struct mCore` coincida.
+
+## Novedades 1.11
+
+- **WiFi visible en la biblioteca**: botones grandes «📶 WiFi · Crear partida»
+  y «📶 WiFi · Unirse» justo bajo el título, sin abrir ningún menú.
+- Las filas de botones de la biblioteca ahora se deslizan horizontalmente,
+  para que ninguna opción quede cortada fuera de la pantalla en teléfonos
+  angostos.
