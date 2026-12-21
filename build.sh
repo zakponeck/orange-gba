@@ -22,6 +22,7 @@ for ABI in arm64-v8a armeabi-v7a; do
     -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG" \
     -DBUILD_LIBRETRO=ON -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_PYTHON=OFF \
     -DBUILD_TEST=OFF -DBUILD_SUITE=OFF -DBUILD_EXAMPLE=OFF \
     -DUSE_FFMPEG=OFF -DUSE_SQLITE3=OFF -DUSE_ZLIB=OFF -DUSE_PNG=OFF \
@@ -30,6 +31,7 @@ for ABI in arm64-v8a armeabi-v7a; do
   cmake --build "$WORK/mgba-build-$ABI" -j"$(nproc)" --target mgba_libretro
   mkdir -p "$WORK/apk/lib/$ABI"
   cp "$WORK/mgba-build-$ABI/mgba_libretro.so" "$WORK/apk/lib/$ABI/libmgba.so"
+  "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$WORK/apk/lib/$ABI/libmgba.so" || true
 
   echo "=== Puente Orange $ABI ==="
   case "$ABI" in
@@ -37,7 +39,7 @@ for ABI in arm64-v8a armeabi-v7a; do
     armeabi-v7a) TRIPLE=armv7a-linux-androideabi26 ;;
   esac
   "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" \
-    --target="$TRIPLE" -O2 -fPIC -shared \
+    --target="$TRIPLE" -O3 -DNDEBUG -fPIC -shared \
     -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
     app/src/main/cpp/orange_bridge.c \
     -o "$WORK/apk/lib/$ABI/liborange.so" -ldl -llog

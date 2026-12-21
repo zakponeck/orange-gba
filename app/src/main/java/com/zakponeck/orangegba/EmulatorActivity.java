@@ -58,6 +58,11 @@ public class EmulatorActivity extends Activity {
     private long frameCounter = 0;
     private ControlsView controls;
     private View filterOverlay;
+    private volatile boolean uiPending = false;
+    private long sessionStartMs = System.currentTimeMillis();
+    private volatile boolean recording = false;
+    private final java.util.List<Bitmap> recordFrames = new java.util.ArrayList<>();
+    private long lastRecordMs = 0;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -92,6 +97,16 @@ public class EmulatorActivity extends Activity {
                         linePaint.setColor(0x16000000);
                         for (int x = 0; x < getWidth(); x += step * 2) canvas.drawRect(x, 0, x + 1, getHeight(), linePaint);
                     }
+                }
+                int marco = prefs.marco();
+                if (marco > 0) {
+                    int[] cols = {0, 0xFFFF7A00, 0xFF9E9E9E, 0xFF00E5FF, 0xFF795548};
+                    linePaint.setStyle(Paint.Style.STROKE);
+                    linePaint.setStrokeWidth(dp(marco == 2 ? 18 : 8));
+                    linePaint.setColor(cols[Math.min(marco, 4)]);
+                    float inset = linePaint.getStrokeWidth() / 2f;
+                    canvas.drawRect(inset, inset, getWidth() - inset, getHeight() - inset, linePaint);
+                    linePaint.setStyle(Paint.Style.FILL);
                 }
             }
         };
@@ -198,12 +213,12 @@ public class EmulatorActivity extends Activity {
                     frameCounter++;
                     if (controls != null) controls.applyTurbo(frameCounter);
                     Native.runFrame();
-                    if (++framesSinceRewind >= 30) {
+                    if (++framesSinceRewind >= (prefs.rendimiento() == 1 ? 60 : prefs.rendimiento() == 2 ? 120 : 30)) {
                         framesSinceRewind = 0;
                         byte[] state = Native.serialize();
                         if (state != null) {
                             rewindStates.addLast(state);
-                            while (rewindStates.size() > 20) rewindStates.removeFirst();
+                            while (rewindStates.size() > (prefs.rendimiento() == 0 ? 20 : 10)) rewindStates.removeFirst();
                         }
                     }
                 }
@@ -218,11 +233,19 @@ public class EmulatorActivity extends Activity {
                 frameBuffer.rewind();
                 frameBuffer.limit(w * h * 2);
                 bitmap.copyPixelsFromBuffer(frameBuffer);
-                Bitmap toShow = bitmap;
-                runOnUiThread(() -> {
-                    screen.setImageBitmap(toShow);
-                    screen.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                });
+                if (recording && System.currentTimeMillis() - lastRecordMs >= 100 && recordFrames.size() < 100) {
+                    lastRecordMs = System.currentTimeMillis();
+                    recordFrames.add(bitmap.copy(Bitmap.Config.ARGB_8888, false));
+                    if (recordFrames.size() >= 100) finishRecording();
+                }
+                if (!uiPending) {
+                    uiPending = true;
+                    Bitmap toShow = bitmap;
+                    runOnUiThread(() -> {
+                        uiPending = false;
+                        screen.setImageBitmap(toShow);
+                    });
+                }
             }
             if (audio != null && speed == 1) {
                 int n;
@@ -276,31 +299,86 @@ public class EmulatorActivity extends Activity {
             int index = 0;
             for (String line : text.split("\n")) {
                 String code = line.trim();
-                if (!code.isEmpty()) Native.setCheat(index++, true, code);
+                if (!code.isEmpty() && !code.startsWith("!off ")) Native.setCheat(index++, true, code);
             }
         }
     }
 
     private void showCheats() {
+        String text = prefs.texto(cheatKey(), "");
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        for (String line : text.split("\n")) if (!line.trim().isEmpty()) lines.add(line.trim());
+        if (lines.isEmpty()) { editCheats(); return; }
+        String[] labels = new String[lines.size()];
+        boolean[] checked = new boolean[lines.size()];
+        for (int i = 0; i < lines.size(); i++) {
+            checked[i] = !lines.get(i).startsWith("!off ");
+            labels[i] = checked[i] ? lines.get(i) : lines.get(i).substring(5);
+        }
+        new AlertDialog.Builder(this).setTitle("Trucos (toca para activar/desactivar)")
+                .setMultiChoiceItems(labels, checked, (d, w, isChecked) -> checked[w] = isChecked)
+                .setPositiveButton("Aplicar", (d, w) -> {
+                    StringBuilder out = new StringBuilder();
+                    for (int i = 0; i < labels.length; i++)
+                        out.append(checked[i] ? labels[i] : "!off " + labels[i]).append("\n");
+                    prefs.set(cheatKey(), out.toString());
+                    applyCheats(); toast("Trucos aplicados"); paused = false;
+                })
+                .setNeutralButton("Editar códigos", (d, w) -> editCheats())
+                .setNegativeButton("Cancelar", (d, w) -> paused = false)
+                .setOnCancelListener(d -> paused = false).show();
+    }
+
+    private void editCheats() {
         EditText input = new EditText(this);
         input.setHint("Un código por línea (GameShark/Action Replay/CodeBreaker)");
         input.setMinLines(5);
-        input.setText(prefs.texto(cheatKey(), ""));
-        new AlertDialog.Builder(this).setTitle("Trucos").setView(input)
-                .setPositiveButton("Aplicar", (d, w) -> {
+        input.setText(prefs.texto(cheatKey(), "").replace("!off ", ""));
+        new AlertDialog.Builder(this).setTitle("Editar trucos").setView(input)
+                .setPositiveButton("Guardar", (d, w) -> {
                     prefs.set(cheatKey(), input.getText().toString());
-                    applyCheats();
-                    toast("Trucos aplicados");
-                    paused = false;
+                    applyCheats(); toast("Trucos guardados"); paused = false;
                 })
                 .setNeutralButton("Quitar todos", (d, w) -> {
-                    prefs.set(cheatKey(), "");
-                    applyCheats();
-                    toast("Trucos quitados");
-                    paused = false;
+                    prefs.set(cheatKey(), ""); applyCheats(); paused = false;
                 })
                 .setNegativeButton("Cancelar", (d, w) -> paused = false)
                 .setOnCancelListener(d -> paused = false).show();
+    }
+
+    private void toggleRecording() {
+        if (recording) { finishRecording(); return; }
+        recordFrames.clear(); recording = true; lastRecordMs = 0;
+        toast("Grabando GIF (máx. 10 s); abre ☰ para detener");
+        paused = false;
+    }
+
+    private void finishRecording() {
+        if (!recording && recordFrames.isEmpty()) return;
+        recording = false;
+        java.util.List<Bitmap> frames = new java.util.ArrayList<>(recordFrames);
+        recordFrames.clear();
+        if (frames.size() < 2) { toast("Grabación muy corta"); return; }
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                java.io.ByteArrayOutputStream gif = new java.io.ByteArrayOutputStream();
+                GifEncoder.encode(frames, 100, gif);
+                String name = "OrangeGBA-" + System.currentTimeMillis() + ".gif";
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                    values.put(MediaStore.Images.Media.MIME_TYPE, "image/gif");
+                    values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/OrangeGBA");
+                    Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                    if (uri != null) try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        out.write(gif.toByteArray()); ok = true;
+                    }
+                }
+            } catch (Exception ignored) {}
+            boolean done = ok;
+            runOnUiThread(() -> toast(done ? "GIF guardado en Imágenes/OrangeGBA" : "No se pudo guardar el GIF"));
+        }).start();
     }
 
     private void screenshot() {
@@ -359,6 +437,7 @@ public class EmulatorActivity extends Activity {
                 "↶ Rebobinar 5 segundos",
                 "💾 Guardar estado", "📂 Cargar estado",
                 "📸 Captura de pantalla",
+                recording ? "⏹ Detener grabación GIF" : "🎞 Grabar GIF corto",
                 "✨ Trucos",
                 "📺 Filtro: " + Prefs.FILTROS[prefs.filtroPantalla()],
                 controls != null && controls.editMode ? "✔ Terminar de mover botones" : "✋ Mover botones",
@@ -378,8 +457,9 @@ public class EmulatorActivity extends Activity {
                         case 3: chooseSlot(true); break;
                         case 4: chooseSlot(false); break;
                         case 5: screenshot(); break;
-                        case 6: showCheats(); break;
-                        case 7:
+                        case 6: toggleRecording(); break;
+                        case 7: showCheats(); break;
+                        case 8:
                             new AlertDialog.Builder(this).setTitle("Filtro de pantalla")
                                     .setSingleChoiceItems(Prefs.FILTROS, prefs.filtroPantalla(),
                                             (dd, ww) -> {
@@ -389,15 +469,15 @@ public class EmulatorActivity extends Activity {
                                                 dd.dismiss(); paused = wasPaused;
                                             }).show();
                             break;
-                        case 8:
+                        case 9:
                             if (controls != null) controls.setEditMode(!controls.editMode);
                             toast(controls != null && controls.editMode ?
                                     "Arrastra los botones; abre ☰ para terminar" : "Botones guardados");
                             paused = false; break;
-                        case 9:
+                        case 10:
                             synchronized (coreLock) { Native.reset(); }
                             rewindStates.clear(); paused = wasPaused; break;
-                        case 10:
+                        case 11:
                             new AlertDialog.Builder(this).setTitle("Estilo de botones")
                                     .setSingleChoiceItems(Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
                                             (dd, ww) -> {
@@ -405,7 +485,7 @@ public class EmulatorActivity extends Activity {
                                                 dd.dismiss(); recreate();
                                             }).show();
                             break;
-                        case 11: finish(); break;
+                        case 12: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
@@ -502,6 +582,8 @@ public class EmulatorActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        long secs = Math.max(0, (System.currentTimeMillis() - sessionStartMs) / 1000);
+        prefs.set("secs:" + romFile.getName(), prefs.segundos(romFile.getName()) + secs);
         running = false;
         if (emuThread != null) {
             try { emuThread.join(500); } catch (InterruptedException ignored) {}
@@ -554,8 +636,9 @@ public class EmulatorActivity extends Activity {
             textPaint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             vibrator = (Vibrator) c.getSystemService(Context.VIBRATOR_SERVICE);
             for (Btn b : btns) {
-                b.fx = prefs.posX(b.label, b.fx);
-                b.fy = prefs.posY(b.label, b.fy);
+                String key = prefs.perfilPorJuego() ? romFile.getName() + ":" + b.label : b.label;
+                b.fx = prefs.posX(key, b.fx);
+                b.fy = prefs.posY(key, b.fy);
             }
         }
 
@@ -564,8 +647,9 @@ public class EmulatorActivity extends Activity {
             dragIndex = -1;
             if (!enabled) {
                 for (Btn b : btns) {
-                    prefs.set("posx:" + b.label, b.fx);
-                    prefs.set("posy:" + b.label, b.fy);
+                    String key = prefs.perfilPorJuego() ? romFile.getName() + ":" + b.label : b.label;
+                    prefs.set("posx:" + key, b.fx);
+                    prefs.set("posy:" + key, b.fy);
                 }
             }
             invalidate();

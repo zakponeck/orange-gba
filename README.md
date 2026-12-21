@@ -12,7 +12,7 @@ Interfaz propia con personalización:
   Burbuja y Minimalista, con opacidad y tamaño ajustables y vibración.
 - **Temas**: Naranja, Oscuro, AMOLED, Azul, Morado y Verde.
 - Guardado de partida (.sav) automático, 3 ranuras de estados, avance rápido
-  x2, pausa, reinicio, sonido estéreo y controles multi-touch.
+  x1/x2/x4/x8, pausa, reinicio, sonido estéreo y controles multi-touch.
 
 ## Núcleo de emulación
 
@@ -49,3 +49,25 @@ la llave del proyecto (secretos `ORANGE_KEYSTORE_BASE64` /
 - Importar ROMs desde ZIP, favoritos, recientes y más jugados.
 - Filtros Ninguno/Suave/LCD/CRT/Colores vivos, trucos por juego y captura de pantalla.
 - Exportar/importar respaldo ZIP de partidas, estados y carátulas.
+
+## Novedades 1.3
+
+- Colecciones por juego con filtro en biblioteca y logros locales (partidas,
+  tiempo jugado, favoritos y colecciones).
+- Buscar ROMs en una carpeta completa del teléfono (escaneo recursivo con el
+  selector del sistema; importa .gba/.gb/.gbc/.sgb y ZIP con ROMs).
+- Trucos activables/desactivables uno por uno, grabación corta en GIF,
+  marcos decorativos y perfil de controles por juego.
+- Modos de rendimiento (Equilibrado / Rendimiento / Ahorro batería) que
+  ajustan el rebobinado; compilación del núcleo y del puente con -O3 y
+  librerías sin símbolos innecesarios.
+- Carátulas automáticas con título del juego.
+
+El multijugador queda para una versión posterior.
+
+## Crédito
+
+El núcleo de emulación es **mGBA**, creado por **Jeffrey Pfau (endrift)** y
+colaboradores; todo el mérito del emulador es suyo. Orange GBA solo aporta la
+interfaz, la personalización y el puente libretro, y distribuye el núcleo sin
+modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).

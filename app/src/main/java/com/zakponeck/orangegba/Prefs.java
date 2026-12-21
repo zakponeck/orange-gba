@@ -11,6 +11,8 @@ public class Prefs {
     public static final String[] VISTAS = {"Cuadrícula carátulas", "Lista", "Cuadrícula grande"};
     public static final String[] FILTROS = {"Ninguno", "Suave", "LCD", "CRT", "Colores vivos"};
     public static final String[] BIBLIOTECA = {"Todos", "Favoritos", "Recientes", "Más jugados"};
+    public static final String[] MARCOS = {"Sin marco", "Naranja", "Consola", "Neón", "Retro"};
+    public static final String[] RENDIMIENTO = {"Equilibrado", "Rendimiento", "Ahorro batería"};
 
     private final SharedPreferences sp;
     public Prefs(Context c) { sp = c.getSharedPreferences("orange", Context.MODE_PRIVATE); }
@@ -27,6 +29,11 @@ public class Prefs {
     public boolean turboA() { return sp.getBoolean("turboA", false); }
     public boolean turboB() { return sp.getBoolean("turboB", false); }
     public boolean macros() { return sp.getBoolean("macros", true); }
+    public int marco() { return clamp(sp.getInt("marco", 1), MARCOS.length); }
+    public int rendimiento() { return clamp(sp.getInt("rendimiento", 0), RENDIMIENTO.length); }
+    public boolean perfilPorJuego() { return sp.getBoolean("perfilPorJuego", false); }
+    public String coleccion(String rom) { return sp.getString("col:" + rom, ""); }
+    public long segundos(String rom) { return sp.getLong("secs:" + rom, 0); }
     public boolean favorito(String rom) { return sp.getBoolean("fav:" + rom, false); }
     public long ultimo(String rom) { return sp.getLong("last:" + rom, 0); }
     public int veces(String rom) { return sp.getInt("plays:" + rom, 0); }
