@@ -11,7 +11,10 @@ public class Prefs {
     public static final String[] VISTAS = {"Cuadrícula carátulas", "Lista", "Cuadrícula grande"};
     public static final String[] FILTROS = {"Ninguno", "Suave", "LCD", "CRT", "Colores vivos"};
     public static final String[] BIBLIOTECA = {"Todos", "Favoritos", "Recientes", "Más jugados"};
-    public static final String[] MARCOS = {"Sin marco", "Naranja", "Consola", "Neón", "Retro"};
+    public static final String[] MARCOS = {"Sin marco", "Naranjas alrededor", "Consola", "Neón", "Retro", "Hojas verdes", "Burbujas", "Arcoíris"};
+    public static final String[] TAMANOS_BOTONES = {"Chico", "Mediano", "Grande"};
+    public static final int[] TAMANO_BOTONES_VALOR = {80, 100, 125};
+    public static final String[] ESCALA_PANTALLA = {"Original (con bandas)", "Estirar a pantalla completa", "Recortar y llenar"};
     public static final String[] RENDIMIENTO = {"Equilibrado", "Rendimiento", "Ahorro batería"};
 
     private final SharedPreferences sp;
@@ -21,6 +24,10 @@ public class Prefs {
     public int vista() { return clamp(sp.getInt("vista", 0), VISTAS.length); }
     public int opacidad() { return sp.getInt("opacidad", 85); }       // 30..100
     public int tamanoBotones() { return sp.getInt("tamano", 100); }   // 70..140
+    public int tamanoPreset() { int t=tamanoBotones(); return t<=90?0:t>=115?2:1; }
+    public int escalaPantalla() { return clamp(sp.getInt("escalaPantalla", 0), ESCALA_PANTALLA.length); }
+    public boolean escaneoAutomatico() { return sp.getBoolean("escaneoAutomatico", true); }
+    public float escalaBoton(String id) { return Math.max(0.6f, Math.min(1.8f, sp.getFloat("bscale:" + id, 1f))); }
     public boolean vibracion() { return sp.getBoolean("vibracion", true); }
     public boolean sonido() { return sp.getBoolean("sonido", true); }
     public boolean filtroSuave() { return sp.getBoolean("filtro", false); }
@@ -45,7 +52,7 @@ public class Prefs {
     public void set(String k, String v) { sp.edit().putString(k, v).apply(); }
     public void borrarPosiciones() {
         android.content.SharedPreferences.Editor e = sp.edit();
-        for (String k : sp.getAll().keySet()) if (k.startsWith("posx:") || k.startsWith("posy:")) e.remove(k);
+        for (String k : sp.getAll().keySet()) if (k.startsWith("posx:") || k.startsWith("posy:") || k.startsWith("bscale:")) e.remove(k);
         e.apply();
     }
     public void set(String k, int v) { sp.edit().putInt(k, v).apply(); }

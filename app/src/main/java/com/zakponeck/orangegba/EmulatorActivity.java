@@ -77,7 +77,7 @@ public class EmulatorActivity extends Activity {
         root.setBackgroundColor(Prefs.TEMA_FONDO[prefs.tema()]);
 
         screen = new ImageView(this);
-        screen.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        applyScaleType();
         bitmap = Bitmap.createBitmap(240, 160, Bitmap.Config.RGB_565);
         frameBuffer = ByteBuffer.allocateDirect(240 * 160 * 2).order(ByteOrder.nativeOrder());
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
@@ -98,16 +98,7 @@ public class EmulatorActivity extends Activity {
                         for (int x = 0; x < getWidth(); x += step * 2) canvas.drawRect(x, 0, x + 1, getHeight(), linePaint);
                     }
                 }
-                int marco = prefs.marco();
-                if (marco > 0) {
-                    int[] cols = {0, 0xFFFF7A00, 0xFF9E9E9E, 0xFF00E5FF, 0xFF795548};
-                    linePaint.setStyle(Paint.Style.STROKE);
-                    linePaint.setStrokeWidth(dp(marco == 2 ? 18 : 8));
-                    linePaint.setColor(cols[Math.min(marco, 4)]);
-                    float inset = linePaint.getStrokeWidth() / 2f;
-                    canvas.drawRect(inset, inset, getWidth() - inset, getHeight() - inset, linePaint);
-                    linePaint.setStyle(Paint.Style.FILL);
-                }
+                drawFrame(canvas, linePaint, getWidth(), getHeight());
             }
         };
         filterOverlay.setClickable(false);
@@ -268,10 +259,90 @@ public class EmulatorActivity extends Activity {
         }
     }
 
+
+    private void applyScaleType() {
+        if (screen == null) return;
+        int e = prefs.escalaPantalla();
+        screen.setScaleType(e == 1 ? ImageView.ScaleType.FIT_XY :
+                e == 2 ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+    }
+
+    /** Marco personalizado dibujado alrededor de la pantalla (sin borde naranja simple). */
+    private void drawFrame(Canvas canvas, Paint paint, int w, int h) {
+        int marco = prefs.marco();
+        if (marco <= 0) return;
+        paint.setStyle(Paint.Style.STROKE);
+        if (marco == 1) { // Naranjas alrededor: fruta con hoja en todo el perímetro
+            paint.setStrokeWidth(dp(5)); paint.setColor(0xFF5D2E00);
+            canvas.drawRoundRect(dp(3), dp(3), w - dp(3), h - dp(3), dp(18), dp(18), paint);
+            paint.setStyle(Paint.Style.FILL);
+            int step = dp(54), r = dp(13);
+            for (int x = step / 2; x < w; x += step) { drawOrange(canvas, paint, x, r + dp(2), r); drawOrange(canvas, paint, x, h - r - dp(2), r); }
+            for (int y = step; y < h - step / 2; y += step) { drawOrange(canvas, paint, r + dp(2), y, r); drawOrange(canvas, paint, w - r - dp(2), y, r); }
+        } else if (marco == 5) { // Hojas verdes
+            paint.setStrokeWidth(dp(6)); paint.setColor(0xFF1B5E20);
+            canvas.drawRoundRect(dp(3), dp(3), w - dp(3), h - dp(3), dp(18), dp(18), paint);
+            paint.setStyle(Paint.Style.FILL);
+            int step = dp(48);
+            for (int x = step / 2; x < w; x += step) { drawLeaf(canvas, paint, x, dp(14), dp(13), 0); drawLeaf(canvas, paint, x, h - dp(14), dp(13), 180); }
+            for (int y = step; y < h - step / 2; y += step) { drawLeaf(canvas, paint, dp(14), y, dp(13), 90); drawLeaf(canvas, paint, w - dp(14), y, dp(13), 270); }
+        } else if (marco == 6) { // Burbujas
+            paint.setStyle(Paint.Style.FILL);
+            int step = dp(46);
+            for (int x = step / 2; x < w; x += step) { drawBubble(canvas, paint, x, dp(15)); drawBubble(canvas, paint, x, h - dp(15)); }
+            for (int y = step; y < h - step / 2; y += step) { drawBubble(canvas, paint, dp(15), y); drawBubble(canvas, paint, w - dp(15), y); }
+        } else if (marco == 7) { // Arcoíris
+            int[] cols = {0xFFFF3B30, 0xFFFF9500, 0xFFFFCC00, 0xFF34C759, 0xFF0A84FF, 0xFFBF5AF2};
+            for (int i = 0; i < cols.length; i++) {
+                paint.setStrokeWidth(dp(3)); paint.setColor(cols[i]);
+                float inset = dp(2 + i * 3);
+                canvas.drawRoundRect(inset, inset, w - inset, h - inset, dp(16), dp(16), paint);
+            }
+        } else { // Consola / Neón / Retro
+            int[] cols = {0, 0, 0xFF9E9E9E, 0xFF00E5FF, 0xFF795548};
+            paint.setStrokeWidth(dp(marco == 2 ? 18 : 8));
+            paint.setColor(cols[Math.min(marco, 4)]);
+            float inset = paint.getStrokeWidth() / 2f;
+            canvas.drawRoundRect(inset, inset, w - inset, h - inset, dp(14), dp(14), paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+    }
+
+    private void drawOrange(Canvas canvas, Paint paint, float cx, float cy, float r) {
+        paint.setColor(0xFFFF7A00); canvas.drawCircle(cx, cy, r, paint);
+        paint.setColor(0xFFFFA726); canvas.drawCircle(cx - r * 0.3f, cy - r * 0.3f, r * 0.45f, paint);
+        paint.setColor(0xFF2E7D32);
+        android.graphics.Path leaf = new android.graphics.Path();
+        leaf.moveTo(cx, cy - r); leaf.quadTo(cx + r * 0.9f, cy - r * 1.5f, cx + r * 1.15f, cy - r * 0.55f);
+        leaf.quadTo(cx + r * 0.45f, cy - r * 0.75f, cx, cy - r); leaf.close();
+        canvas.drawPath(leaf, paint);
+        paint.setColor(0xFF5D2E00); canvas.drawCircle(cx, cy - r * 0.92f, Math.max(2, r * 0.12f), paint);
+    }
+
+    private void drawLeaf(Canvas canvas, Paint paint, float cx, float cy, float r, float angle) {
+        canvas.save(); canvas.rotate(angle, cx, cy);
+        paint.setColor(0xFF2E7D32);
+        android.graphics.Path leaf = new android.graphics.Path();
+        leaf.moveTo(cx - r, cy); leaf.quadTo(cx, cy - r, cx + r, cy); leaf.quadTo(cx, cy + r, cx - r, cy); leaf.close();
+        canvas.drawPath(leaf, paint);
+        paint.setColor(0xFFA5D6A7); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(Math.max(1.5f, r * 0.12f));
+        canvas.drawLine(cx - r * 0.8f, cy, cx + r * 0.8f, cy, paint);
+        paint.setStyle(Paint.Style.FILL); canvas.restore();
+    }
+
+    private void drawBubble(Canvas canvas, Paint paint, float cx, float cy) {
+        float r = dp(11);
+        paint.setColor(0x5533B5E5); canvas.drawCircle(cx, cy, r, paint);
+        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(2)); paint.setColor(0xCCB3E5FC);
+        canvas.drawCircle(cx, cy, r, paint);
+        paint.setStyle(Paint.Style.FILL); paint.setColor(0xDDFFFFFF);
+        canvas.drawCircle(cx - r * 0.35f, cy - r * 0.35f, r * 0.22f, paint);
+    }
+
     private void applyScreenFilter() {
         if (screen == null) return;
         int filter = prefs.filtroPantalla();
-        screen.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        applyScaleType();
         if (filter == 4) {
             ColorMatrix matrix = new ColorMatrix();
             matrix.setSaturation(1.35f);
@@ -443,6 +514,9 @@ public class EmulatorActivity extends Activity {
                 controls != null && controls.editMode ? "✔ Terminar de mover botones" : "✋ Mover botones",
                 "↺ Reiniciar juego",
                 "🕹 Estilo de botones: " + Prefs.ESTILOS_BOTON[prefs.estiloBoton()],
+                "🔘 Tamaño de botones: " + Prefs.TAMANOS_BOTONES[prefs.tamanoPreset()],
+                "📐 Pantalla: " + Prefs.ESCALA_PANTALLA[prefs.escalaPantalla()],
+                "🍊 Marco: " + Prefs.MARCOS[prefs.marco()],
                 "🚪 Salir (guarda partida)"};
         new AlertDialog.Builder(this)
                 .setTitle(romFile.getName())
@@ -472,7 +546,7 @@ public class EmulatorActivity extends Activity {
                         case 9:
                             if (controls != null) controls.setEditMode(!controls.editMode);
                             toast(controls != null && controls.editMode ?
-                                    "Arrastra los botones; abre ☰ para terminar" : "Botones guardados");
+                                    "Arrastra para mover · pellizca con 2 dedos para cambiar tamaño · ☰ para terminar" : "Botones guardados");
                             paused = false; break;
                         case 10:
                             synchronized (coreLock) { Native.reset(); }
@@ -485,7 +559,22 @@ public class EmulatorActivity extends Activity {
                                                 dd.dismiss(); recreate();
                                             }).show();
                             break;
-                        case 12: finish(); break;
+                        case 12:
+                            new AlertDialog.Builder(this).setTitle("Tamaño de botones")
+                                    .setSingleChoiceItems(Prefs.TAMANOS_BOTONES, prefs.tamanoPreset(),
+                                            (dd, ww) -> { prefs.set("tamano", Prefs.TAMANO_BOTONES_VALOR[ww]); controls.invalidate(); dd.dismiss(); paused = wasPaused; }).show();
+                            break;
+                        case 13:
+                            new AlertDialog.Builder(this).setTitle("Pantalla del juego")
+                                    .setSingleChoiceItems(Prefs.ESCALA_PANTALLA, prefs.escalaPantalla(),
+                                            (dd, ww) -> { prefs.set("escalaPantalla", ww); applyScaleType(); dd.dismiss(); paused = wasPaused; }).show();
+                            break;
+                        case 14:
+                            new AlertDialog.Builder(this).setTitle("Marco personalizado")
+                                    .setSingleChoiceItems(Prefs.MARCOS, prefs.marco(),
+                                            (dd, ww) -> { prefs.set("marco", ww); filterOverlay.invalidate(); dd.dismiss(); paused = wasPaused; }).show();
+                            break;
+                        case 15: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
@@ -600,7 +689,7 @@ public class EmulatorActivity extends Activity {
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         // botones: id, etiqueta, centroX(fracción), centroY, radio(dp base)
         private static class Btn {
-            int mask; String label; float fx, fy; int r; boolean rect;
+            int mask; String label; float fx, fy; int r; boolean rect; float scale = 1f;
             Btn(int mask, String label, float fx, float fy, int r, boolean rect) {
                 this.mask = mask; this.label = label; this.fx = fx; this.fy = fy; this.r = r; this.rect = rect;
             }
@@ -628,6 +717,7 @@ public class EmulatorActivity extends Activity {
         private Vibrator vibrator;
         boolean editMode = false;
         private int dragIndex = -1;
+        private float pinchStartDist = 0, pinchStartScale = 1f;
 
         ControlsView(Context c) {
             super(c);
@@ -639,6 +729,7 @@ public class EmulatorActivity extends Activity {
                 String key = prefs.perfilPorJuego() ? romFile.getName() + ":" + b.label : b.label;
                 b.fx = prefs.posX(key, b.fx);
                 b.fy = prefs.posY(key, b.fy);
+                b.scale = prefs.escalaBoton(key);
             }
         }
 
@@ -650,6 +741,7 @@ public class EmulatorActivity extends Activity {
                     String key = prefs.perfilPorJuego() ? romFile.getName() + ":" + b.label : b.label;
                     prefs.set("posx:" + key, b.fx);
                     prefs.set("posy:" + key, b.fy);
+                    prefs.set("bscale:" + key, b.scale);
                 }
             }
             invalidate();
@@ -679,7 +771,7 @@ public class EmulatorActivity extends Activity {
         }
 
         private float radius(Btn b) {
-            return dp(b.r) * prefs.tamanoBotones() / 100f;
+            return dp(b.r) * prefs.tamanoBotones() / 100f * b.scale;
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -746,12 +838,28 @@ public class EmulatorActivity extends Activity {
                 textPaint.setTextSize(b.label.length() > 1 ? r * 0.55f : r * 0.9f);
                 Paint.FontMetrics fm = textPaint.getFontMetrics();
                 canvas.drawText(b.label, cx, cy - (fm.ascent + fm.descent) / 2, textPaint);
+                if (editMode) {
+                    paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(2));
+                    paint.setColor(i == dragIndex ? Color.YELLOW : 0xAAFFFFFF); paint.setAlpha(255);
+                    RectF er = new RectF(cx - r * (b.rect ? 1.5f : 1) - dp(4), cy - r * 0.75f - dp(4),
+                            cx + r * (b.rect ? 1.5f : 1) + dp(4), cy + r * 0.75f + dp(4));
+                    canvas.drawRoundRect(er, dp(10), dp(10), paint);
+                }
+            }
+            if (editMode) {
+                textPaint.setColor(Color.WHITE); textPaint.setAlpha(230); textPaint.setTextSize(dp(15));
+                canvas.drawText("Arrastra para mover · pellizca para tamaño", getWidth() / 2f, dp(28), textPaint);
             }
         }
 
         private void drawShape(Canvas canvas, Btn b, float cx, float cy, float r, RectF rect) {
             if (b.rect) canvas.drawRoundRect(rect, r * 0.6f, r * 0.6f, paint);
             else canvas.drawCircle(cx, cy, r, paint);
+        }
+
+        private float pointerDistance(MotionEvent e) {
+            float dx = e.getX(0) - e.getX(1), dy = e.getY(0) - e.getY(1);
+            return (float) Math.sqrt(dx * dx + dy * dy);
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
@@ -768,12 +876,30 @@ public class EmulatorActivity extends Activity {
                         float dist = dx * dx + dy * dy;
                         if (dist < best) { best = dist; dragIndex = i; }
                     }
-                } else if (action == MotionEvent.ACTION_MOVE && dragIndex >= 0) {
-                    btns[dragIndex].fx = Math.max(0.03f, Math.min(0.97f, x / Math.max(1, getWidth())));
-                    btns[dragIndex].fy = Math.max(0.03f, Math.min(0.97f, y / Math.max(1, getHeight())));
                     invalidate();
+                } else if (action == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() >= 2 && dragIndex >= 0) {
+                    pinchStartDist = pointerDistance(e);
+                    pinchStartScale = btns[dragIndex].scale;
+                } else if (action == MotionEvent.ACTION_MOVE && dragIndex >= 0) {
+                    if (e.getPointerCount() >= 2 && pinchStartDist > 0) {
+                        float ratio = pointerDistance(e) / pinchStartDist;
+                        btns[dragIndex].scale = Math.max(0.6f, Math.min(1.8f, pinchStartScale * ratio));
+                    } else if (e.getPointerCount() == 1) {
+                        btns[dragIndex].fx = Math.max(0.03f, Math.min(0.97f, x / Math.max(1, getWidth())));
+                        btns[dragIndex].fy = Math.max(0.03f, Math.min(0.97f, y / Math.max(1, getHeight())));
+                    }
+                    invalidate();
+                } else if (action == MotionEvent.ACTION_POINTER_UP) {
+                    pinchStartDist = 0;
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    dragIndex = -1;
+                    // Guardar al soltar también, por si sale sin terminar el modo edición
+                    if (dragIndex >= 0) {
+                        Btn b = btns[dragIndex];
+                        String key = prefs.perfilPorJuego() ? romFile.getName() + ":" + b.label : b.label;
+                        prefs.set("posx:" + key, b.fx); prefs.set("posy:" + key, b.fy);
+                        prefs.set("bscale:" + key, b.scale);
+                    }
+                    dragIndex = -1; pinchStartDist = 0; invalidate();
                 }
                 return true;
             }

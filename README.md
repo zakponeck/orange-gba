@@ -63,6 +63,23 @@ la llave del proyecto (secretos `ORANGE_KEYSTORE_BASE64` /
   librerías sin símbolos innecesarios.
 - Carátulas automáticas con título del juego.
 
+## Novedades 1.4
+
+- Botones movibles a voluntad (☰ → Mover botones): arrastrar para mover y
+  pellizcar con dos dedos para cambiar el tamaño de cada botón; posiciones y
+  tamaños guardados (también por juego si el perfil está activado).
+- Tres tamaños preferidos en el menú y en Personalizar: Chico, Mediano y
+  Grande, además del ajuste fino con deslizador.
+- Pantalla del juego: Original, Estirar a pantalla completa o Recortar y
+  llenar.
+- Sin borde naranja simple: marco personalizado de naranjas con hoja
+  alrededor de la pantalla y estilos Sin marco, Consola, Neón, Retro, Hojas
+  verdes, Burbujas y Arcoíris.
+- Carpeta de ROMs guardada con escaneo automático al iniciar (activable en
+  Personalizar) y botón para escanear o cambiar la carpeta.
+- Portadas automáticas: se generan y guardan para cada ROM; si en la carpeta
+  o ZIP hay una imagen con el mismo nombre que la ROM, se usa como carátula.
+
 El multijugador queda para una versión posterior.
 
 ## Crédito
