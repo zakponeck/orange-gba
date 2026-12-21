@@ -125,6 +125,7 @@ static unsigned frame_w = MAX_W, frame_h = MAX_H;
 static volatile int buttons[16];
 static char system_dir[1024] = "";
 static char save_dir[1024] = "";
+static char gb_model[64] = "Autodetect";
 
 // Audio ring buffer (estéreo int16)
 #define AUDIO_CAP (65536 * 2)
@@ -145,6 +146,10 @@ static bool env_cb(unsigned cmd, void* data) {
             *(const char**)data = save_dir; return true;
         case RETRO_ENVIRONMENT_GET_VARIABLE: {
             struct retro_variable* var = (struct retro_variable*)data;
+            // Consola elegida para juegos GB/GBC (opción propia del núcleo mGBA).
+            if (var->key && strcmp(var->key, "mgba_gb_model") == 0) {
+                var->value = gb_model; return true;
+            }
             var->value = NULL; return false;
         }
         case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
@@ -238,6 +243,18 @@ Java_com_zakponeck_orangegba_Native_loadCore(JNIEnv* env, jclass clazz, jstring 
     R.init();
     R.set_controller_port_device(0, 1);
     return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_zakponeck_orangegba_Native_setGbModel(JNIEnv* env, jclass clazz, jstring model) {
+    (void)clazz;
+    if (!model) return;
+    const char* text = (*env)->GetStringUTFChars(env, model, NULL);
+    if (text) {
+        strncpy(gb_model, text, sizeof(gb_model) - 1);
+        gb_model[sizeof(gb_model) - 1] = '\0';
+        (*env)->ReleaseStringUTFChars(env, model, text);
+    }
 }
 
 JNIEXPORT jboolean JNICALL

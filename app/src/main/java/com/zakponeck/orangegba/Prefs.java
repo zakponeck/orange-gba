@@ -18,6 +18,9 @@ public class Prefs {
     public static final String[] RENDIMIENTO = {"Equilibrado", "Rendimiento", "Ahorro batería"};
     public static final String[] ORIENTACIONES = {"Horizontal", "Vertical (GBA SP)", "Automática (sensor)"};
     public static final String[] CARCASAS_HORIZONTAL = {"Consola Orange", "Clásica morada", "Neón oscuro", "Retro gris", "Cristal azul", "Sin carcasa"};
+    // Consola para juegos GB/GBC: etiqueta visible y valor de la opción mgba_gb_model del núcleo mGBA.
+    public static final String[] MODELOS_GB = {"Automática (según el juego)", "Game Boy (original)", "Game Boy Color", "Game Boy Advance", "Super Game Boy"};
+    public static final String[] MODELOS_GB_VALOR = {"Autodetect", "Game Boy", "Game Boy Color", "Game Boy Advance", "Super Game Boy"};
 
     private final SharedPreferences sp;
     public Prefs(Context c) { sp = c.getSharedPreferences("orange", Context.MODE_PRIVATE); }
@@ -43,6 +46,9 @@ public class Prefs {
     public int carcasaHorizontal() { return clamp(sp.getInt("carcasaHorizontal", 0), CARCASAS_HORIZONTAL.length); }
     public int rendimiento() { return clamp(sp.getInt("rendimiento", 0), RENDIMIENTO.length); }
     public boolean perfilPorJuego() { return sp.getBoolean("perfilPorJuego", false); }
+    /** Guardar estado automático al salir/cerrar y cargarlo al abrir el juego. */
+    public boolean estadoAutomatico() { return sp.getBoolean("estadoAutomatico", true); }
+    public int modeloGb() { return clamp(sp.getInt("modeloGb", 0), MODELOS_GB.length); }
     public String coleccion(String rom) { return sp.getString("col:" + rom, ""); }
     public long segundos(String rom) { return sp.getLong("secs:" + rom, 0); }
     public boolean favorito(String rom) { return sp.getBoolean("fav:" + rom, false); }

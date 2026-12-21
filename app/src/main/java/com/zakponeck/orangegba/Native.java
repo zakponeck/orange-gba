@@ -5,6 +5,8 @@ import java.nio.ByteBuffer;
 public class Native {
     static { System.loadLibrary("orange"); }
     public static native boolean loadCore(String corePath, String systemDir, String saveDir);
+    /** Consola para juegos GB/GBC (opción mgba_gb_model de mGBA); llamar antes de loadGame. */
+    public static native void setGbModel(String model);
     public static native boolean loadGame(String romPath);
     public static native void runFrame();
     /** Devuelve ancho | (alto << 16); escribe RGB565 en el buffer directo. */

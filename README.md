@@ -11,8 +11,11 @@ Interfaz propia con personalización:
 - **Estilos de botones únicos**: Clásico naranja, Cristal, Neón, Retro gris,
   Burbuja y Minimalista, con opacidad y tamaño ajustables y vibración.
 - **Temas**: Naranja, Oscuro, AMOLED, Azul, Morado y Verde.
-- Guardado de partida (.sav) automático, 3 ranuras de estados, avance rápido
+- Guardado de partida (.sav) automático, **estado automático al salir/cerrar
+  con carga automática al abrir**, 3 ranuras de estados, avance rápido
   x1/x2/x4/x8, pausa, reinicio, sonido estéreo y controles multi-touch.
+- **Consola para juegos GB/GBC** elegible: automática, Game Boy, Game Boy
+  Color, Game Boy Advance o Super Game Boy.
 - **Multijugador local (cable link)**: pantalla dividida en el mismo teléfono,
   dos instancias unidas por los drivers lockstep de mGBA (GBA y GB/GBC),
   controles táctiles para ambos y soporte de dos mandos.
@@ -130,3 +133,17 @@ modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
 - La carcasa se combina con el relleno estilo Pizza Boy (ambiental del
   juego, consola clásica, neón, retro, degradados o arcoíris suave) y con
   los controles movibles, tamaños Chico/Mediano/Grande y estilos de botones.
+
+## Novedades 1.8
+
+- **Guardado de estado automático**: al salir, cerrar el emulador o pasar la
+  app a segundo plano se guarda el estado del juego (escritura atómica, sin
+  corromper el anterior), y al abrirlo de nuevo se **carga automáticamente**
+  para seguir justo donde ibas. Activable/desactivable en ☰ durante el juego
+  y en Personalizar; también se puede borrar el estado automático de un
+  juego desde ☰. Si el estado no es compatible, el juego arranca normal con
+  su partida .sav.
+- **Opción de consola para GB y GBC**: automática (según el juego), Game Boy
+  original, Game Boy Color, Game Boy Advance o Super Game Boy, elegible en
+  ☰ durante el juego (reinicia el juego al cambiar) y en Personalizar. Usa
+  la opción `mgba_gb_model` del núcleo mGBA.

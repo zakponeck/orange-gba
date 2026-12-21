@@ -67,6 +67,7 @@ public class EmulatorActivity extends Activity {
     private int uiFrameCount = 0;
     private volatile boolean uiPending = false;
     private long sessionStartMs = System.currentTimeMillis();
+    private volatile boolean coreReady = false;
     private volatile boolean recording = false;
     private final java.util.List<Bitmap> recordFrames = new java.util.ArrayList<>();
     private long lastRecordMs = 0;
@@ -199,6 +200,8 @@ public class EmulatorActivity extends Activity {
         String corePath = getApplicationInfo().nativeLibraryDir + "/libmgba.so";
         File sysDir = new File(getFilesDir(), "system"); sysDir.mkdirs();
         File saveDir = new File(getFilesDir(), "saves"); saveDir.mkdirs();
+        // Consola elegida para juegos GB/GBC (GB, GBC, GBA o Super Game Boy).
+        Native.setGbModel(Prefs.MODELOS_GB_VALOR[prefs.modeloGb()]);
         if (!Native.loadCore(corePath, sysDir.getAbsolutePath(), saveDir.getAbsolutePath())) {
             toast("No se pudo cargar el núcleo mGBA");
             finish(); return;
@@ -216,6 +219,11 @@ public class EmulatorActivity extends Activity {
             } catch (Exception ignored) {}
         }
         applyCheats();
+        coreReady = true;
+        // Carga automática: continuar justo donde se quedó al salir/cerrar.
+        if (prefs.estadoAutomatico() && loadAutoState()) {
+            toast("Estado automático cargado: sigues donde ibas");
+        }
         if (prefs.sonido()) startAudio();
         running = true;
         emuThread = new Thread(this::emuLoop, "orange-emu");
@@ -727,6 +735,51 @@ public class EmulatorActivity extends Activity {
         return new File(dir, romFile.getName() + ".state" + slot);
     }
 
+    private boolean isGbGame() {
+        String n = romFile.getName().toLowerCase(java.util.Locale.ROOT);
+        return n.endsWith(".gb") || n.endsWith(".gbc") || n.endsWith(".sgb");
+    }
+
+    private File autoStateFile() {
+        File dir = new File(getFilesDir(), "states"); dir.mkdirs();
+        return new File(dir, romFile.getName() + ".autostate");
+    }
+
+    /** Guarda el estado automático (al salir, cerrar o pasar a segundo plano). */
+    private void saveAutoState() {
+        if (!coreReady || !prefs.estadoAutomatico()) return;
+        try {
+            byte[] data;
+            synchronized (coreLock) { data = Native.serialize(); }
+            if (data != null && data.length > 0) {
+                File tmp = new File(autoStateFile().getAbsolutePath() + ".tmp");
+                try (FileOutputStream out = new FileOutputStream(tmp)) { out.write(data); }
+                // Reemplazo atómico: si la app se cierra a mitad, no se corrompe el anterior.
+                if (!tmp.renameTo(autoStateFile())) {
+                    try (FileOutputStream out = new FileOutputStream(autoStateFile())) { out.write(data); }
+                    tmp.delete();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    /** Carga el estado automático al abrir; si no es compatible, arranca normal con la partida .sav. */
+    private boolean loadAutoState() {
+        File f = autoStateFile();
+        if (!f.exists() || f.length() == 0) return false;
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] data = new byte[(int) f.length()];
+            int read = 0;
+            while (read < data.length) {
+                int n = in.read(data, read, data.length - read);
+                if (n < 0) break;
+                read += n;
+            }
+            if (read != data.length) return false;
+            synchronized (coreLock) { return Native.unserialize(data); }
+        } catch (Exception e) { return false; }
+    }
+
     private void showMenu() {
         boolean wasPaused = paused;
         paused = true;
@@ -747,7 +800,10 @@ public class EmulatorActivity extends Activity {
                 "🖼 Relleno: " + Prefs.MARCOS[prefs.marco()],
                 "🎮 Carcasa horizontal: " + Prefs.CARCASAS_HORIZONTAL[prefs.carcasaHorizontal()],
                 "🔄 Orientación: " + Prefs.ORIENTACIONES[prefs.orientacion()],
-                "🚪 Salir (guarda partida)"};
+                "💾 Guardado automático: " + (prefs.estadoAutomatico() ? "Activado (guarda al salir y carga al abrir)" : "Desactivado"),
+                "🎮 Consola GB/GBC: " + Prefs.MODELOS_GB[prefs.modeloGb()] + (isGbGame() ? "" : " (para juegos .gb/.gbc)"),
+                "🗑 Borrar estado automático de este juego",
+                "🚪 Salir (guarda partida y estado)"};
         new AlertDialog.Builder(this)
                 .setTitle(romFile.getName())
                 .setItems(opts, (d, w) -> {
@@ -814,7 +870,38 @@ public class EmulatorActivity extends Activity {
                                     .setSingleChoiceItems(Prefs.ORIENTACIONES, prefs.orientacion(),
                                             (dd, ww) -> { prefs.set("orientacion", ww); dd.dismiss(); recreate(); }).show();
                             break;
-                        case 17: finish(); break;
+                        case 17:
+                            prefs.set("estadoAutomatico", !prefs.estadoAutomatico());
+                            if (prefs.estadoAutomatico()) { saveAutoState(); toast("Guardado automático activado"); }
+                            else toast("Guardado automático desactivado");
+                            paused = wasPaused; break;
+                        case 18:
+                            new AlertDialog.Builder(this).setTitle("Consola para juegos GB/GBC")
+                                    .setSingleChoiceItems(Prefs.MODELOS_GB, prefs.modeloGb(),
+                                            (dd, ww) -> {
+                                                boolean cambio = ww != prefs.modeloGb();
+                                                prefs.set("modeloGb", ww);
+                                                dd.dismiss();
+                                                if (isGbGame()) {
+                                                    // El estado automático de la otra consola no aplica:
+                                                    // se borra y el juego arranca con su partida .sav.
+                                                    if (cambio) {
+                                                        autoStateFile().delete();
+                                                        coreReady = false; // no re-guardar al recrear
+                                                    }
+                                                    toast("Consola: " + Prefs.MODELOS_GB[ww] + " (reiniciando juego)");
+                                                    recreate();
+                                                } else {
+                                                    toast("Se aplicará al abrir un juego .gb/.gbc");
+                                                    paused = wasPaused;
+                                                }
+                                            }).show();
+                            break;
+                        case 19:
+                            if (autoStateFile().delete()) toast("Estado automático borrado (se guardará de nuevo al salir si sigue activado)");
+                            else toast("Este juego no tiene estado automático");
+                            paused = wasPaused; break;
+                        case 20: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
@@ -907,6 +994,8 @@ public class EmulatorActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        // Al salir, cerrar o pasar a segundo plano: partida + estado automático.
+        saveAutoState();
         persistSave();
     }
 
@@ -917,7 +1006,9 @@ public class EmulatorActivity extends Activity {
         if (emuThread != null) {
             try { emuThread.join(500); } catch (InterruptedException ignored) {}
         }
+        saveAutoState();
         persistSave();
+        coreReady = false;
         if (audio != null) { audio.stop(); audio.release(); audio = null; }
         try { Native.unload(); } catch (Throwable ignored) {}
         super.onDestroy();

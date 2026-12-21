@@ -824,6 +824,11 @@ public class MainActivity extends Activity {
         addSettingButton(box, "⚡ Rendimiento: " + Prefs.RENDIMIENTO[prefs.rendimiento()], v ->
                 choose("Rendimiento", Prefs.RENDIMIENTO, prefs.rendimiento(), i -> prefs.set("rendimiento", i)));
         addToggle(box, "Perfil de controles por juego", prefs.perfilPorJuego(), v -> prefs.set("perfilPorJuego", v));
+        addToggle(box, "💾 Guardado automático de estado (guarda al salir/cerrar y carga al abrir)",
+                prefs.estadoAutomatico(), v -> prefs.set("estadoAutomatico", v));
+        addSettingButton(box, "🎮 Consola para juegos GB/GBC: " + Prefs.MODELOS_GB[prefs.modeloGb()], v ->
+                choose("Consola para juegos GB/GBC", Prefs.MODELOS_GB, prefs.modeloGb(),
+                        i -> prefs.set("modeloGb", i)));
         addSettingButton(box, "↺ Restablecer posición de botones", v -> {
             prefs.borrarPosiciones();
             Toast.makeText(this, "Posiciones restablecidas", Toast.LENGTH_SHORT).show();
@@ -841,7 +846,7 @@ public class MainActivity extends Activity {
         });
 
         TextView about = new TextView(this);
-        about.setText("\nOrange GBA 1.7 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+        about.setText("\nOrange GBA 1.8 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
                 "Interfaz y puente propios. Sin juegos incluidos.");
