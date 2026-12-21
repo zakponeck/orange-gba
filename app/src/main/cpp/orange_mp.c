@@ -64,6 +64,7 @@ static volatile bool mpRunning = false;
 static volatile bool mpPaused = false;
 static struct timespec paceDeadline[MP_PLAYERS];
 static bool paceInit[MP_PLAYERS] = {false, false};
+static uint32_t lastCopiedFrame[MP_PLAYERS] = {0, 0};
 
 // ---------- Netplay WiFi determinista ----------
 // Ambos teléfonos simulan las dos instancias; solo viajan los botones,
@@ -86,14 +87,18 @@ static int16_t audioBuf[MP_AUDIO_CAP];
 static size_t audioHead = 0, audioTail = 0;
 static pthread_mutex_t audioLock = PTHREAD_MUTEX_INITIALIZER;
 
+#define MP_AUDIO_MASK (MP_AUDIO_CAP - 1)
 static void audioPush(const int16_t* samples, size_t count) {
     pthread_mutex_lock(&audioLock);
-    for (size_t i = 0; i < count; i++) {
-        size_t next = (audioHead + 1) % MP_AUDIO_CAP;
-        if (next == audioTail) break;
-        audioBuf[audioHead] = samples[i];
-        audioHead = next;
-    }
+    size_t used = (audioHead - audioTail) & MP_AUDIO_MASK;
+    size_t room = MP_AUDIO_CAP - 1 - used;
+    if (count > room) count = room;
+    size_t first = MP_AUDIO_CAP - audioHead;
+    if (first > count) first = count;
+    memcpy(audioBuf + audioHead, samples, first * sizeof(int16_t));
+    if (count > first)
+        memcpy(audioBuf, samples + first, (count - first) * sizeof(int16_t));
+    audioHead = (audioHead + count) & MP_AUDIO_MASK;
     pthread_mutex_unlock(&audioLock);
 }
 
@@ -107,9 +112,9 @@ static void mpPostVideo(struct mAVStream* stream, const mColor* buffer, size_t s
         memcpy(p->frame + y * MP_MAX_W, buffer + y * stride, w * sizeof(mColor));
     p->frameCount++;
     if (netplay) {
-        uint32_t hash = 2166136261u;
-        for (unsigned y = 0; y < h; y++)
-            for (unsigned x = 0; x < w; x++) {
+        uint32_t hash = 2166136261u ^ (w << 16) ^ h;
+        for (unsigned y = 0; y < h; y += 2)
+            for (unsigned x = 0; x < w; x += 4) {
                 hash ^= p->frame[y * MP_MAX_W + x];
                 hash *= 16777619u;
             }
@@ -396,6 +401,7 @@ int orange_mp_load(const char* rom1, const char* rom2, const char* save1, const 
     audioHead = audioTail = 0;
     pthread_mutex_unlock(&audioLock);
     paceInit[0] = paceInit[1] = false;
+    lastCopiedFrame[0] = lastCopiedFrame[1] = 0;
     mpPaused = false;
     mpRunning = true;
     // Jugador 2 primero para que el 1 (reloj) arranque con el cable listo.
@@ -469,9 +475,12 @@ void orange_mp_reset(void) {
 }
 
 int orange_mp_copy_frame(int player, void* dst) {
-    if (player < 0 || player >= MP_PLAYERS || !dst) return 0;
+    if (!mpRunning || player < 0 || player >= MP_PLAYERS || !dst) return 0;
     struct MpPlayer* p = &players[player];
+    // Sin cuadro nuevo (pausa) no copiar ni repintar: ahorra batería.
+    if (p->frameCount == lastCopiedFrame[player]) return 0;
     pthread_mutex_lock(&p->frameLock);
+    lastCopiedFrame[player] = p->frameCount;
     uint16_t* out = (uint16_t*) dst;
     for (unsigned y = 0; y < p->height; y++)
         memcpy(out + y * p->width, p->frame + y * MP_MAX_W, p->width * sizeof(uint16_t));
@@ -481,14 +490,17 @@ int orange_mp_copy_frame(int player, void* dst) {
 }
 
 int orange_mp_drain_audio(int16_t* out, int cap) {
-    int n = 0;
+    if (!out || cap <= 0) return 0;
     pthread_mutex_lock(&audioLock);
-    while (audioTail != audioHead && n < cap) {
-        out[n++] = audioBuf[audioTail];
-        audioTail = (audioTail + 1) % MP_AUDIO_CAP;
-    }
+    size_t avail = (audioHead - audioTail) & MP_AUDIO_MASK;
+    size_t n = avail < (size_t)cap ? avail : (size_t)cap;
+    size_t first = MP_AUDIO_CAP - audioTail;
+    if (first > n) first = n;
+    memcpy(out, audioBuf + audioTail, first * sizeof(int16_t));
+    if (n > first) memcpy(out + first, audioBuf, (n - first) * sizeof(int16_t));
+    audioTail = (audioTail + n) & MP_AUDIO_MASK;
     pthread_mutex_unlock(&audioLock);
-    return n;
+    return (int)n;
 }
 
 int orange_mp_audio_rate(void) {

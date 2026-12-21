@@ -187,3 +187,30 @@ modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
 - Las filas de botones de la biblioteca ahora se deslizan horizontalmente,
   para que ninguna opción quede cortada fuera de la pantalla en teléfonos
   angostos.
+
+## Novedades 1.12
+
+- **Pausa real en segundo plano**: al salir de la app el juego y el audio se
+  detienen (antes seguían corriendo y gastando batería); el tiempo jugado ya
+  no cuenta el tiempo en segundo plano.
+- **Guardados a prueba de cierres**: partida .sav, estados y estado automático
+  se escriben de forma atómica; importar ROMs/ZIP/respaldos ya no deja
+  archivos a medias si algo falla, y el ZIP de una carpeta no pisa ROMs ya
+  importadas.
+- **Renombrar sin perder nada**: la partida, los estados, la carátula,
+  favorito, colección, trucos y tiempo se mueven al nombre nuevo.
+- **Super Game Boy sin recorte**: el cuadro 256×224 ya cabe completo; en
+  vertical la pantalla respeta la proporción real de GB/GBC/SGB.
+- **Rebobinar correcto** en todos los modos de rendimiento (antes en
+  Rendimiento/Ahorro rebobinaba más segundos de los anunciados).
+- Mover botones pausa el juego; cancelar un submenú ya no deja el juego
+  pausado sin aviso; atrás sale del modo mover botones.
+- Biblioteca más fluida (caché de carátulas y celdas reutilizadas), mensaje
+  claro cuando una vista/colección está vacía, y **Personalizar agrupado**
+  en Biblioteca/Controles/Pantalla/Juego/Respaldo con etiquetas que se
+  actualizan al elegir.
+- Multijugador local y WiFi: cierre ordenado de hilos antes de descargar el
+  núcleo, cruceta «hat» de mandos, hash de desincronización muestreado y
+  menos asignaciones por cuadro (batería); paquetes WiFi validados por
+  remitente y longitud.
+- Audio nativo por bloques y fondo ambiental actualizado 1 vez/s.

@@ -27,8 +27,8 @@ public class Prefs {
     public int tema() { return clamp(sp.getInt("tema", 0), TEMAS.length); }
     public int estiloBoton() { return clamp(sp.getInt("estiloBoton", 0), ESTILOS_BOTON.length); }
     public int vista() { return clamp(sp.getInt("vista", 0), VISTAS.length); }
-    public int opacidad() { return sp.getInt("opacidad", 85); }       // 30..100
-    public int tamanoBotones() { return sp.getInt("tamano", 100); }   // 70..140
+    public int opacidad() { return Math.max(30, Math.min(100, sp.getInt("opacidad", 85))); }
+    public int tamanoBotones() { return Math.max(70, Math.min(140, sp.getInt("tamano", 100))); }
     public int tamanoPreset() { int t=tamanoBotones(); return t<=90?0:t>=115?2:1; }
     public int escalaPantalla() { return clamp(sp.getInt("escalaPantalla", 0), ESCALA_PANTALLA.length); }
     public boolean escaneoAutomatico() { return sp.getBoolean("escaneoAutomatico", true); }
@@ -54,8 +54,33 @@ public class Prefs {
     public boolean favorito(String rom) { return sp.getBoolean("fav:" + rom, false); }
     public long ultimo(String rom) { return sp.getLong("last:" + rom, 0); }
     public int veces(String rom) { return sp.getInt("plays:" + rom, 0); }
-    public float posX(String id, float def) { return sp.getFloat("posx:" + id, def); }
-    public float posY(String id, float def) { return sp.getFloat("posy:" + id, def); }
+    public float posX(String id, float def) { return Math.max(0.03f, Math.min(0.97f, sp.getFloat("posx:" + id, def))); }
+    public float posY(String id, float def) { return Math.max(0.03f, Math.min(0.97f, sp.getFloat("posy:" + id, def))); }
+    /**
+     * Al renombrar una ROM, sus datos (favorito, colección, tiempo, trucos y
+     * posiciones por juego) se mueven al nombre nuevo para no perderlos.
+     */
+    public void renombrarRom(String viejo, String nuevo) {
+        if (viejo == null || nuevo == null || viejo.equals(nuevo)) return;
+        String[] prefijos = {"fav:", "col:", "secs:", "last:", "plays:", "cheats:"};
+        String[] prefijosPos = {"posx:", "posy:", "bscale:"};
+        android.content.SharedPreferences.Editor e = sp.edit();
+        for (java.util.Map.Entry<String, ?> en : sp.getAll().entrySet()) {
+            String k = en.getKey(), destino = null;
+            for (String p : prefijos) if (k.equals(p + viejo)) destino = p + nuevo;
+            for (String p : prefijosPos)
+                if (k.startsWith(p + viejo + ":")) destino = p + nuevo + k.substring(p.length() + viejo.length());
+            if (destino == null) continue;
+            Object v = en.getValue();
+            if (v instanceof Boolean) e.putBoolean(destino, (Boolean) v);
+            else if (v instanceof Integer) e.putInt(destino, (Integer) v);
+            else if (v instanceof Long) e.putLong(destino, (Long) v);
+            else if (v instanceof Float) e.putFloat(destino, (Float) v);
+            else if (v instanceof String) e.putString(destino, (String) v);
+            e.remove(k);
+        }
+        e.apply();
+    }
     public String texto(String k, String def) { return sp.getString(k, def); }
     public void set(String k, long v) { sp.edit().putLong(k, v).apply(); }
     public void set(String k, float v) { sp.edit().putFloat(k, v).apply(); }

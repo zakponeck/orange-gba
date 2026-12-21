@@ -62,6 +62,11 @@ public class WifiActivity extends Activity {
     private TextView status;
     private LinearLayout hostList;
     private volatile boolean alive = true;
+    private volatile boolean destroyed = false;
+    private volatile boolean discovering = false;
+    private Thread renderThread, audioThread;
+    private final java.util.concurrent.ExecutorService nativeExec =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile boolean running = false;
     private volatile boolean paused = false;
     private volatile boolean desyncWarned = false;
@@ -71,7 +76,7 @@ public class WifiActivity extends Activity {
     private InetAddress peerAddr;
     private int peerUdpPort;
     private volatile int currentMask = 0;
-    private int padMask = 0;
+    private volatile int padMask = 0;
     private final int[] localInputs = new int[RING];
     private volatile int nextSample = DELAY;
     private volatile int peerAck = DELAY - 1;      // mis entradas confirmadas por el otro
@@ -137,23 +142,38 @@ public class WifiActivity extends Activity {
             manual.setOrientation(LinearLayout.HORIZONTAL);
             EditText ip = new EditText(this);
             ip.setHint("IP del anfitrión, ej. 192.168.1.50");
+            ip.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                    | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            ip.setMinHeight(dp(48));
             ip.setTextColor(Color.WHITE); ip.setHintTextColor(0xFFAAAAAA);
             manual.addView(ip, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            Button join = new Button(this);
-            join.setText("Unirse");
+            Button join = lobbyButton("Unirse");
             join.setOnClickListener(v -> {
                 String text = ip.getText().toString().trim();
                 if (!text.isEmpty()) connectTo(text);
             });
             manual.addView(join);
             root.addView(manual);
-            Button again = new Button(this);
-            again.setText("🔎 Buscar de nuevo");
+            Button again = lobbyButton("🔎 Buscar de nuevo");
             again.setOnClickListener(v -> startDiscovery());
             root.addView(again);
         }
         setContentView(root);
+    }
+
+    private Button lobbyButton(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(15);
+        b.setAllCaps(false);
+        b.setMinHeight(dp(48));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFFFF7A00); bg.setCornerRadius(dp(20));
+        b.setBackground(bg);
+        b.setPadding(dp(16), dp(6), dp(16), dp(6));
+        return b;
     }
 
     private String ownIp() {
@@ -220,6 +240,8 @@ public class WifiActivity extends Activity {
     }
 
     private void startDiscovery() {
+        if (discovering) return;
+        discovering = true;
         if (hostList != null) hostList.removeAllViews();
         new Thread(() -> {
             WifiManager.MulticastLock lock = multicastLock();
@@ -243,9 +265,7 @@ public class WifiActivity extends Activity {
                         if (found.add(ip)) {
                             String name = reply.substring("ORANGEGBA_HOST".length()).trim();
                             runOnUiThread(() -> {
-                                Button b = new Button(this);
-                                b.setText("🎮 Partida en " + ip + " · " + name);
-                                b.setAllCaps(false);
+                                Button b = lobbyButton("🎮 Partida en " + ip + " · " + name);
                                 b.setOnClickListener(v -> connectTo(ip));
                                 if (hostList != null) hostList.addView(b);
                                 status.setText("Tu juego: " + ownRom.getName()
@@ -260,6 +280,7 @@ public class WifiActivity extends Activity {
             } catch (Exception e) {
                 fail("Error buscando partidas: " + e.getMessage());
             } finally {
+                discovering = false;
                 if (lock != null) try { lock.release(); } catch (Exception ignored) {}
             }
         }).start();
@@ -336,6 +357,7 @@ public class WifiActivity extends Activity {
     private void handshake(Socket socket) {
         try {
             socket.setTcpNoDelay(true);
+            socket.setSoTimeout(20000);
             DataOutputStream out = new DataOutputStream(socket.getOutputStream());
             DataInputStream in = new DataInputStream(socket.getInputStream());
             runOnUiThread(() -> status.setText("Conectado. Intercambiando juegos y guardados…"));
@@ -383,8 +405,16 @@ public class WifiActivity extends Activity {
         new Thread(() -> {
             int ret = MultiplayerNative.load(rom0, rom1, save0, save1);
             if (ret < 0) {
+                MultiplayerNative.setNetplay(false);
+                if (udp != null) udp.close();
                 fail(ret == -2 ? "No se puede mezclar GBA con GB/GBC en el cable link"
                         : "No se pudo iniciar el multijugador WiFi");
+                runOnUiThread(this::finish);
+                return;
+            }
+            if (destroyed) {
+                MultiplayerNative.unload();
+                MultiplayerNative.setNetplay(false);
                 return;
             }
             running = true;
@@ -438,6 +468,7 @@ public class WifiActivity extends Activity {
         Button menu = new Button(this);
         menu.setText("☰"); menu.setTextColor(Color.WHITE);
         menu.setBackground(circle(0xCC3A2410));
+        menu.setContentDescription("Menú multijugador WiFi");
         menu.setOnClickListener(v -> showMenu());
         FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(48), dp(48),
                 Gravity.TOP | Gravity.END);
@@ -513,8 +544,9 @@ public class WifiActivity extends Activity {
     private void startRender() {
         for (int p = 0; p < 2; p++)
             buffers[p] = ByteBuffer.allocateDirect(256 * 224 * 2).order(ByteOrder.nativeOrder());
-        new Thread(() -> {
+        renderThread = new Thread(() -> {
             while (running) {
+                boolean changed = false;
                 for (int p = 0; p < 2; p++) {
                     int wh = MultiplayerNative.copyFrame(p, buffers[p]);
                     int w = wh & 0xFFFF, h = wh >>> 16;
@@ -524,14 +556,16 @@ public class WifiActivity extends Activity {
                         bitmaps[p] = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
                     buffers[p].rewind();
                     bitmaps[p].copyPixelsFromBuffer(buffers[p]);
+                    changed = true;
                 }
-                runOnUiThread(() -> {
+                if (changed) runOnUiThread(() -> {
                     if (ownScreen != null) ownScreen.setImageBitmap(bitmaps[localPlayer]);
                     if (otherScreen != null) otherScreen.setImageBitmap(bitmaps[1 - localPlayer]);
                 });
                 try { Thread.sleep(16); } catch (InterruptedException ignored) {}
             }
-        }).start();
+        }, "orange-wifi-render");
+        renderThread.start();
     }
 
     private void startAudio() {
@@ -550,14 +584,15 @@ public class WifiActivity extends Activity {
                 .setBufferSizeInBytes(Math.max(min, rate / 5))
                 .build();
         audio.play();
-        new Thread(() -> {
+        audioThread = new Thread(() -> {
             short[] buf = new short[4096];
             while (running) {
                 int n = paused ? 0 : MultiplayerNative.drainAudio(buf);
                 if (n > 0) audio.write(buf, 0, n);
                 else try { Thread.sleep(10); } catch (InterruptedException ignored) {}
             }
-        }).start();
+        }, "orange-wifi-audio");
+        audioThread.start();
     }
 
     // ---------- Red de entradas ----------
@@ -577,7 +612,10 @@ public class WifiActivity extends Activity {
                 hash0 = MultiplayerNative.frameHash(0, f);
                 hash1 = MultiplayerNative.frameHash(1, f);
                 hashFrame = f;
-                synchronized (myHashes) { myHashes.put(f, new int[]{hash0, hash1}); }
+                synchronized (myHashes) {
+                    myHashes.put(f, new int[]{hash0, hash1});
+                    myHashes.keySet().removeIf(k -> k < f - 1800);
+                }
             }
             sendInputPacket();
             if (!disconnectWarned && System.currentTimeMillis() - lastPacketAt > 6000) {
@@ -590,18 +628,23 @@ public class WifiActivity extends Activity {
         }
     }
 
+    private final byte[] sendBuf = new byte[24 + 64 * 2];
+    private final DatagramPacket sendPacket = new DatagramPacket(sendBuf, sendBuf.length);
+
     private void sendInputPacket() {
         try {
             int start = Math.max(peerAck + 1, nextSample - 64);
-            int count = Math.max(0, nextSample - start);
-            ByteBuffer bb = ByteBuffer.allocate(24 + count * 2);
+            int count = Math.min(64, Math.max(0, nextSample - start));
+            ByteBuffer bb = ByteBuffer.wrap(sendBuf);
             bb.putShort((short) 0x4F47); bb.put((byte) 1);
             bb.putInt(remoteContiguous);
             bb.putInt(start); bb.put((byte) count);
             for (int i = 0; i < count; i++) bb.putShort((short) localInputs[(start + i) % RING]);
             bb.putInt(hashFrame); bb.putInt(hash0); bb.putInt(hash1);
-            byte[] data = bb.array();
-            udp.send(new DatagramPacket(data, data.length, peerAddr, peerUdpPort));
+            sendPacket.setLength(bb.position());
+            sendPacket.setAddress(peerAddr);
+            sendPacket.setPort(peerUdpPort);
+            udp.send(sendPacket);
         } catch (Exception ignored) {}
     }
 
@@ -620,12 +663,15 @@ public class WifiActivity extends Activity {
         while (running) {
             DatagramPacket p = new DatagramPacket(buf, buf.length);
             try { udp.receive(p); } catch (Exception e) { break; }
+            if (peerAddr == null || !peerAddr.equals(p.getAddress())
+                    || p.getPort() != peerUdpPort) continue;
             lastPacketAt = System.currentTimeMillis();
             disconnectWarned = false;
             ByteBuffer bb = ByteBuffer.wrap(p.getData(), 0, p.getLength());
             if (bb.remaining() < 3 || bb.getShort() != (short) 0x4F47) continue;
             int type = bb.get();
             if (type == 2) {
+                if (bb.remaining() < 1) continue;
                 int code = bb.get();
                 if (code == 1) setPausedBoth(true, "⏸ El otro jugador pausó");
                 else if (code == 2) setPausedBoth(false, "▶ El otro jugador continuó");
@@ -669,7 +715,7 @@ public class WifiActivity extends Activity {
 
     private void setPausedBoth(boolean p, String msg) {
         paused = p;
-        if (running) new Thread(() -> MultiplayerNative.setPaused(p)).start();
+        if (running) nativeExec.execute(() -> MultiplayerNative.setPaused(p));
         if (msg != null) runOnUiThread(() ->
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
     }
@@ -741,10 +787,15 @@ public class WifiActivity extends Activity {
         return super.onKeyUp(keyCode, event);
     }
 
+    private static float axis(MotionEvent e, int stick, int hat) {
+        float a = e.getAxisValue(stick), b = e.getAxisValue(hat);
+        return Math.abs(b) > Math.abs(a) ? b : a;
+    }
+
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
         if ((event.getSource() & android.view.InputDevice.SOURCE_JOYSTICK) != 0) {
-            float x = event.getAxisValue(MotionEvent.AXIS_X);
-            float y = event.getAxisValue(MotionEvent.AXIS_Y);
+            float x = axis(event, MotionEvent.AXIS_X, MotionEvent.AXIS_HAT_X);
+            float y = axis(event, MotionEvent.AXIS_Y, MotionEvent.AXIS_HAT_Y);
             int dirs = MultiplayerNative.LEFT | MultiplayerNative.RIGHT
                     | MultiplayerNative.UP | MultiplayerNative.DOWN;
             padMask &= ~dirs;
@@ -764,15 +815,26 @@ public class WifiActivity extends Activity {
 
     @Override protected void onDestroy() {
         alive = false;
+        destroyed = true;
         if (running) sendControl(3);
         boolean wasRunning = running;
         running = false;
         if (udp != null) udp.close();
         if (audio != null) { try { audio.stop(); audio.release(); } catch (Exception ignored) {} }
-        if (wasRunning) new Thread(() -> {
+        // Esperar a render/audio antes de descargar el núcleo.
+        joinQuietly(renderThread);
+        joinQuietly(audioThread);
+        if (wasRunning) nativeExec.execute(() -> {
             MultiplayerNative.unload();
             MultiplayerNative.setNetplay(false);
-        }).start();
+        });
+        else MultiplayerNative.setNetplay(false);
+        nativeExec.shutdown();
         super.onDestroy();
+    }
+
+    private static void joinQuietly(Thread t) {
+        if (t == null) return;
+        try { t.join(700); } catch (InterruptedException ignored) {}
     }
 }

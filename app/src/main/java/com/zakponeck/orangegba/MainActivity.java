@@ -53,6 +53,16 @@ public class MainActivity extends Activity {
     private ListView list;
     private TextView empty;
     private boolean autoScanDone = false, coversGenerating = false;
+    private final java.util.concurrent.atomic.AtomicBoolean scanning =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private int totalRoms = 0;
+    /** Caché de carátulas: sin ella cada celda decodificaba el PNG al desplazar. */
+    private final android.util.LruCache<String, Bitmap> coverCache =
+            new android.util.LruCache<String, Bitmap>(8 * 1024 * 1024) {
+                @Override protected int sizeOf(String key, Bitmap bmp) {
+                    return bmp.getByteCount();
+                }
+            };
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -71,7 +81,9 @@ public class MainActivity extends Activity {
         autoScanDone = true;
         Uri tree = Uri.parse(saved);
         new Thread(() -> {
-            int[] counts = scanFolder(tree);
+            if (!scanning.compareAndSet(false, true)) return;
+            int[] counts;
+            try { counts = scanFolder(tree); } finally { scanning.set(false); }
             if (counts[0] > 0) runOnUiThread(() -> {
                 refresh();
                 Toast.makeText(this, "🔎 Escaneo automático: " + counts[0] + " ROM(s) nuevas", Toast.LENGTH_SHORT).show();
@@ -168,7 +180,10 @@ public class MainActivity extends Activity {
                     .setItems(new String[]{"🔎 Escanear ahora", "📁 Cambiar carpeta"}, (d, w) -> {
                         if (w == 1) pickRomFolder();
                         else new Thread(() -> {
-                            int[] counts = scanFolder(Uri.parse(prefs.texto("carpetaRoms", "")));
+                            if (!scanning.compareAndSet(false, true)) return;
+                            int[] counts;
+                            try { counts = scanFolder(Uri.parse(prefs.texto("carpetaRoms", ""))); }
+                            finally { scanning.set(false); }
                             runOnUiThread(() -> { refresh(); Toast.makeText(this,
                                     counts[0] + " ROM(s) nuevas de la carpeta", Toast.LENGTH_LONG).show(); });
                         }).start();
@@ -246,15 +261,17 @@ public class MainActivity extends Activity {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(acento()); bg.setCornerRadius(dp(20));
         b.setBackground(bg);
+        b.setMinHeight(dp(48));
         b.setPadding(dp(14), dp(6), dp(14), dp(6));
         return b;
     }
 
     private void refresh() {
         File[] files = romDir.listFiles((d, n) -> {
-            String s = n.toLowerCase();
+            String s = n.toLowerCase(java.util.Locale.ROOT);
             return s.endsWith(".gba") || s.endsWith(".gb") || s.endsWith(".gbc") || s.endsWith(".sgb");
         });
+        totalRoms = files == null ? 0 : files.length;
         roms = files == null ? new ArrayList<>() : new ArrayList<>(Arrays.asList(files));
         if (prefs.biblioteca() == 1) roms.removeIf(f -> !prefs.favorito(f.getName()));
         String colSel = prefs.texto("coleccionSel", "");
@@ -262,9 +279,21 @@ public class MainActivity extends Activity {
         if (prefs.biblioteca() == 2) roms.removeIf(f -> prefs.ultimo(f.getName()) == 0);
         if (prefs.biblioteca() == 2) roms.sort(Comparator.comparingLong((File f) -> prefs.ultimo(f.getName())).reversed());
         else if (prefs.biblioteca() == 3) roms.sort(Comparator.comparingInt((File f) -> prefs.veces(f.getName())).reversed()
-                .thenComparing(f -> f.getName().toLowerCase()));
+                .thenComparing(f -> f.getName().toLowerCase(java.util.Locale.ROOT)));
         else roms.sort(Comparator.comparing((File f) -> !prefs.favorito(f.getName()))
-                .thenComparing(f -> f.getName().toLowerCase()));
+                .thenComparing(f -> f.getName().toLowerCase(java.util.Locale.ROOT)));
+        if (empty != null) {
+            if (totalRoms == 0) {
+                empty.setText("Sin juegos todavía.\nToca «Agregar ROMs» y elige archivos .gba, .gb, .gbc o .zip con ROMs, o elige tu carpeta de ROMs.\n\nOrange GBA no incluye juegos: usa copias de tus propios cartuchos.");
+            } else if (roms.isEmpty()) {
+                String col = prefs.texto("coleccionSel", "");
+                empty.setText("Sin juegos en esta vista (" + totalRoms + " en la biblioteca).\n"
+                        + (!col.isEmpty() ? "La colección «" + col + "» está vacía: cambia de colección en 🗂 Colecciones."
+                        : prefs.biblioteca() == 1 ? "Marca favoritos manteniendo presionado un juego."
+                        : prefs.biblioteca() == 2 ? "Aún no has jugado ninguno."
+                        : "Prueba con la vista «Todos» (★)."));
+            }
+        }
         boolean isList = prefs.vista() == 1;
         if (grid != null) grid.setVisibility(isList || roms.isEmpty() ? View.GONE : View.VISIBLE);
         if (list != null) list.setVisibility(isList && !roms.isEmpty() ? View.VISIBLE : View.GONE);
@@ -279,7 +308,7 @@ public class MainActivity extends Activity {
         if (coversGenerating) return;
         java.util.List<File> missing = new ArrayList<>();
         File[] files = romDir.listFiles((d, n) -> {
-            String low = n.toLowerCase();
+            String low = n.toLowerCase(java.util.Locale.ROOT);
             return low.endsWith(".gba") || low.endsWith(".gb") || low.endsWith(".gbc") || low.endsWith(".sgb");
         });
         if (files != null) for (File f : files) if (!coverFile(f).exists()) missing.add(f);
@@ -287,9 +316,9 @@ public class MainActivity extends Activity {
         coversGenerating = true;
         new Thread(() -> {
             for (File rom : missing) {
-                try (FileOutputStream out = new FileOutputStream(coverFile(rom))) {
-                    generatedCover(rom, 400, 500).compress(Bitmap.CompressFormat.PNG, 100, out);
-                } catch (Exception ignored) {}
+                Bitmap cover = generatedCover(rom, 400, 500);
+                writeCoverPng(rom, cover);
+                cover.recycle();
             }
             coversGenerating = false;
             runOnUiThread(() -> {
@@ -307,14 +336,36 @@ public class MainActivity extends Activity {
 
     private File coverFile(File rom) { return new File(coverDir, rom.getName() + ".png"); }
 
-    /** Carátula: imagen del usuario, portada automática guardada o generada al momento. */
+    /** Decodifica una imagen ya reducida al tamaño destino (sin cargar la foto completa). */
+    private static Bitmap decodeScaled(File file, int w, int h) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+        int sample = 1;
+        while (bounds.outWidth / (sample * 2) >= w && bounds.outHeight / (sample * 2) >= h)
+            sample *= 2;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+        if (bmp == null) return null;
+        if (bmp.getWidth() == w && bmp.getHeight() == h) return bmp;
+        Bitmap scaled = Bitmap.createScaledBitmap(bmp, w, h, true);
+        if (scaled != bmp) bmp.recycle();
+        return scaled;
+    }
+
+    /** Carátula con caché: imagen del usuario, portada guardada o generada. */
     private Bitmap coverBitmap(File rom, int w, int h) {
         File cf = coverFile(rom);
-        if (cf.exists()) {
-            Bitmap bmp = BitmapFactory.decodeFile(cf.getAbsolutePath());
-            if (bmp != null) return Bitmap.createScaledBitmap(bmp, w, h, true);
-        }
-        return generatedCover(rom, w, h);
+        String key = rom.getName() + "|" + w + "x" + h + "|"
+                + (cf.exists() ? cf.lastModified() + ":" + cf.length() : "gen");
+        Bitmap cached = coverCache.get(key);
+        if (cached != null && !cached.isRecycled()) return cached;
+        Bitmap bmp = cf.exists() ? decodeScaled(cf, w, h) : null;
+        if (bmp == null) bmp = generatedCover(rom, w, h);
+        coverCache.put(key, bmp);
+        return bmp;
     }
 
     private Bitmap generatedCover(File rom, int w, int h) {
@@ -350,51 +401,73 @@ public class MainActivity extends Activity {
         @Override public int getCount() { return roms.size(); }
         @Override public Object getItem(int i) { return roms.get(i); }
         @Override public long getItemId(int i) { return i; }
+        private class Holder {
+            LinearLayout cell; ImageView img; TextView label; boolean isList;
+        }
+
         @Override public View getView(int i, View convert, ViewGroup parent) {
             File rom = roms.get(i);
             boolean isList = prefs.vista() == 1;
-            LinearLayout cell = new LinearLayout(MainActivity.this);
-            cell.setOrientation(isList ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-            cell.setGravity(isList ? Gravity.CENTER_VERTICAL : Gravity.CENTER_HORIZONTAL);
-            cell.setPadding(dp(6), dp(6), dp(6), dp(6));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(0x22FFFFFF); bg.setCornerRadius(dp(14));
-            cell.setBackground(bg);
-
+            Holder holder;
+            if (convert != null && convert.getTag() instanceof Holder
+                    && ((Holder) convert.getTag()).isList == isList) {
+                holder = (Holder) convert.getTag();
+            } else {
+                holder = new Holder();
+                holder.isList = isList;
+                holder.cell = new LinearLayout(MainActivity.this);
+                holder.cell.setOrientation(isList ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+                holder.cell.setGravity(isList ? Gravity.CENTER_VERTICAL : Gravity.CENTER_HORIZONTAL);
+                holder.cell.setPadding(dp(6), dp(6), dp(6), dp(6));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(0x22FFFFFF); bg.setCornerRadius(dp(14));
+                holder.cell.setBackground(bg);
+                holder.img = new ImageView(MainActivity.this);
+                holder.img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                holder.cell.addView(holder.img);
+                holder.label = new TextView(MainActivity.this);
+                holder.label.setTextColor(Color.WHITE);
+                holder.label.setMaxLines(2);
+                holder.label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                holder.cell.addView(holder.label);
+                holder.cell.setTag(holder);
+            }
             int cw = isList ? dp(52) : dp(prefs.vista() == 2 ? 150 : 100);
             int ch = isList ? dp(52) : (int) (cw * 1.25f);
-            ImageView img = new ImageView(MainActivity.this);
-            img.setImageBitmap(coverBitmap(rom, Math.max(cw, 60), Math.max(ch, 60)));
-            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            cell.addView(img, new LinearLayout.LayoutParams(cw, ch));
-
-            TextView label = new TextView(MainActivity.this);
-            label.setText((prefs.favorito(rom.getName()) ? "★ " : "") + displayName(rom));
-            label.setTextColor(Color.WHITE); label.setTextSize(isList ? 16 : 13);
-            label.setGravity(isList ? Gravity.START : Gravity.CENTER);
-            label.setMaxLines(2);
+            holder.img.setLayoutParams(new LinearLayout.LayoutParams(cw, ch));
+            holder.img.setImageBitmap(coverBitmap(rom, Math.max(cw, 60), Math.max(ch, 60)));
+            holder.img.setContentDescription("Carátula de " + displayName(rom));
+            holder.label.setText((prefs.favorito(rom.getName()) ? "★ " : "") + displayName(rom));
+            holder.label.setTextSize(isList ? 16 : 13);
+            holder.label.setGravity(isList ? Gravity.START : Gravity.CENTER);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     isList ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT, isList ? 1 : 0);
             if (isList) lp.leftMargin = dp(12); else lp.topMargin = dp(6);
-            cell.addView(label, lp);
-
-            cell.setOnClickListener(v -> play(rom));
-            cell.setOnLongClickListener(v -> { romMenu(rom); return true; });
-            return cell;
+            holder.label.setLayoutParams(lp);
+            holder.cell.setContentDescription(displayName(rom));
+            holder.cell.setOnClickListener(v -> play(rom));
+            holder.cell.setOnLongClickListener(v -> { romMenu(rom); return true; });
+            return holder.cell;
         }
     }
 
-    private void startMultiplayer() {
+    private File[] romFilesSorted() {
         File[] files = romDir.listFiles((d, n) -> {
-            String s = n.toLowerCase();
+            String s = n.toLowerCase(java.util.Locale.ROOT);
             return s.endsWith(".gba") || s.endsWith(".gb") || s.endsWith(".gbc") || s.endsWith(".sgb");
         });
-        if (files == null || files.length == 0) {
+        if (files == null) return new File[0];
+        java.util.Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        return files;
+    }
+
+    private void startMultiplayer() {
+        File[] files = romFilesSorted();
+        if (files.length == 0) {
             Toast.makeText(this, "Primero agrega ROMs a la biblioteca", Toast.LENGTH_LONG).show();
             return;
         }
-        java.util.Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         String[] names = new String[files.length];
         for (int i = 0; i < files.length; i++) names[i] = displayName(files[i]);
         new AlertDialog.Builder(this)
@@ -417,15 +490,11 @@ public class MainActivity extends Activity {
     }
 
     private void startWifi(boolean host) {
-        File[] files = romDir.listFiles((d, n) -> {
-            String s = n.toLowerCase();
-            return s.endsWith(".gba") || s.endsWith(".gb") || s.endsWith(".gbc") || s.endsWith(".sgb");
-        });
-        if (files == null || files.length == 0) {
+        File[] files = romFilesSorted();
+        if (files.length == 0) {
             Toast.makeText(this, "Primero agrega ROMs a la biblioteca", Toast.LENGTH_LONG).show();
             return;
         }
-        java.util.Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         String[] names = new String[files.length];
         for (int i = 0; i < files.length; i++) names[i] = displayName(files[i]);
         new AlertDialog.Builder(this)
@@ -472,7 +541,7 @@ public class MainActivity extends Activity {
                         case 5:
                             new AlertDialog.Builder(this).setTitle(displayName(rom))
                                     .setMessage("Archivo: " + rom.getName() + "\nTamaño: " +
-                                            String.format("%.2f MB", rom.length() / 1048576.0) +
+                                            String.format(java.util.Locale.ROOT, "%.2f MB", rom.length() / 1048576.0) +
                                             "\nVeces jugado: " + prefs.veces(rom.getName()) +
                                             "\nFavorito: " + (prefs.favorito(rom.getName()) ? "sí" : "no") +
                                             "\nColección: " + (prefs.coleccion(rom.getName()).isEmpty() ? "—" : prefs.coleccion(rom.getName())) +
@@ -482,7 +551,7 @@ public class MainActivity extends Activity {
                         case 7:
                             new AlertDialog.Builder(this)
                                     .setTitle("Eliminar ROM")
-                                    .setMessage("Se borra «" + displayName(rom) + "» de Orange GBA. Tu archivo original no se toca.")
+                                    .setMessage("Se borra «" + displayName(rom) + "» de Orange GBA. Tu archivo original no se toca y tu partida/estados se conservan por si la vuelves a agregar.")
                                     .setPositiveButton("Eliminar", (dd, ww) -> {
                                         rom.delete(); coverFile(rom).delete(); refresh();
                                     })
@@ -530,7 +599,7 @@ public class MainActivity extends Activity {
 
     private void showAchievements() {
         File[] files = romDir.listFiles((d, n) -> {
-            String s = n.toLowerCase();
+            String s = n.toLowerCase(java.util.Locale.ROOT);
             return s.endsWith(".gba") || s.endsWith(".gb") || s.endsWith(".gbc") || s.endsWith(".sgb");
         });
         int total = files == null ? 0 : files.length;
@@ -541,6 +610,7 @@ public class MainActivity extends Activity {
             secs += prefs.segundos(f.getName());
             plays += prefs.veces(f.getName());
         }
+        int colecciones = allCollections().size();
         String msg = (total >= 1 ? "✅" : "⬜") + " Primer juego en biblioteca (" + total + ")\n"
                 + (total >= 10 ? "✅" : "⬜") + " Coleccionista: 10 juegos\n"
                 + (played >= 1 ? "✅" : "⬜") + " Primera partida\n"
@@ -548,7 +618,7 @@ public class MainActivity extends Activity {
                 + (secs >= 3600 ? "✅" : "⬜") + " 1 hora jugada (" + (secs / 60) + " min)\n"
                 + (secs >= 36000 ? "✅" : "⬜") + " 10 horas jugadas\n"
                 + (favs >= 5 ? "✅" : "⬜") + " 5 favoritos (" + favs + ")\n"
-                + (allCollections().size() >= 3 ? "✅" : "⬜") + " 3 colecciones (" + allCollections().size() + ")";
+                + (colecciones >= 3 ? "✅" : "⬜") + " 3 colecciones (" + colecciones + ")";
         new AlertDialog.Builder(this).setTitle("🏆 Logros locales").setMessage(msg)
                 .setPositiveButton("Cerrar", null).show();
     }
@@ -556,18 +626,49 @@ public class MainActivity extends Activity {
     private void renameRom(File rom) {
         android.widget.EditText input = new android.widget.EditText(this);
         input.setText(displayName(rom));
+        input.setSelection(input.getText().length());
         new AlertDialog.Builder(this).setTitle("Renombrar").setView(input)
                 .setPositiveButton("Guardar", (d, w) -> {
-                    String name = input.getText().toString().trim();
+                    String name = input.getText().toString().trim()
+                            .replaceAll("[/\\\\:*?\"<>|]", "_");
                     if (name.isEmpty()) return;
                     String ext = rom.getName().substring(rom.getName().lastIndexOf('.'));
-                    File dst = new File(romDir, name.replaceAll("[/\\\\:*?\"<>|]", "_") + ext);
-                    if (rom.renameTo(dst)) {
-                        File cf = coverFile(rom);
-                        if (cf.exists()) cf.renameTo(coverFile(dst));
-                        refresh();
+                    File dst = new File(romDir, name + ext);
+                    if (dst.getName().equals(rom.getName())) return;
+                    if (dst.exists()) {
+                        Toast.makeText(this, "Ya existe un juego con ese nombre",
+                                Toast.LENGTH_LONG).show();
+                        return;
                     }
+                    if (!rom.renameTo(dst)) {
+                        Toast.makeText(this, "No se pudo renombrar", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    // Mover todo lo asociado: antes la partida/estados quedaban
+                    // huérfanos bajo el nombre viejo y el juego parecía nuevo.
+                    File cf = coverFile(rom);
+                    if (cf.exists()) cf.renameTo(coverFile(dst));
+                    moveAssociated(new File(getFilesDir(), "saves"),
+                            rom.getName() + ".sav", dst.getName() + ".sav");
+                    moveAssociated(new File(getFilesDir(), "saves"),
+                            rom.getName() + ".p2.sav", dst.getName() + ".p2.sav");
+                    File states = new File(getFilesDir(), "states");
+                    for (int slot = 1; slot <= 3; slot++)
+                        moveAssociated(states, rom.getName() + ".state" + slot,
+                                dst.getName() + ".state" + slot);
+                    moveAssociated(states, rom.getName() + ".autostate",
+                            dst.getName() + ".autostate");
+                    prefs.renombrarRom(rom.getName(), dst.getName());
+                    coverCache.evictAll();
+                    refresh();
+                    Toast.makeText(this, "Renombrado con su partida y estados",
+                            Toast.LENGTH_SHORT).show();
                 }).setNegativeButton("Cancelar", null).show();
+    }
+
+    private static void moveAssociated(File dir, String from, String to) {
+        File src = new File(dir, from);
+        if (src.exists()) src.renameTo(new File(dir, to));
     }
 
     private void pickRoms() {
@@ -591,9 +692,9 @@ public class MainActivity extends Activity {
                 int ok = 0, bad = 0;
                 for (Uri uri : uris) {
                     String name = queryName(uri);
-                    String low = name == null ? "" : name.toLowerCase();
+                    String low = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
                     if (low.endsWith(".zip")) {
-                        int extracted = extractZipRoms(uri);
+                        int extracted = extractZipRoms(uri, true);
                         if (extracted > 0) ok += extracted; else bad++;
                         continue;
                     }
@@ -619,7 +720,9 @@ public class MainActivity extends Activity {
             prefs.set("carpetaRoms", tree.toString());
             Toast.makeText(this, "Buscando ROMs en la carpeta…", Toast.LENGTH_SHORT).show();
             new Thread(() -> {
-                int[] counts = scanFolder(tree);
+                if (!scanning.compareAndSet(false, true)) return;
+                int[] counts;
+                try { counts = scanFolder(tree); } finally { scanning.set(false); }
                 runOnUiThread(() -> {
                     refresh();
                     Toast.makeText(this, counts[0] + " ROM(s) importadas · carpeta guardada para escaneo automático" +
@@ -641,17 +744,17 @@ public class MainActivity extends Activity {
             }).start();
         } else if (req == REQ_COVER && data.getData() != null && coverTarget != null) {
             Uri uri = data.getData();
+            File target = coverTarget;
             new Thread(() -> {
-                try (InputStream in = getContentResolver().openInputStream(uri)) {
-                    Bitmap bmp = BitmapFactory.decodeStream(in);
-                    if (bmp != null) {
-                        Bitmap scaled = Bitmap.createScaledBitmap(bmp, 400, 500, false);
-                        try (FileOutputStream out = new FileOutputStream(coverFile(coverTarget))) {
-                            scaled.compress(Bitmap.CompressFormat.PNG, 100, out);
-                        }
-                    }
-                } catch (Exception ignored) {}
-                runOnUiThread(this::refresh);
+                // Decodificar ya reducida: una foto grande no debe agotar memoria.
+                Bitmap bmp = decodeScaledUri(uri, 400, 500);
+                boolean ok = bmp != null;
+                if (ok) { writeCoverPng(target, bmp); bmp.recycle(); }
+                runOnUiThread(() -> {
+                    refresh();
+                    Toast.makeText(this, ok ? "Carátula actualizada"
+                            : "No se pudo usar esa imagen", Toast.LENGTH_SHORT).show();
+                });
             }).start();
         }
     }
@@ -668,15 +771,10 @@ public class MainActivity extends Activity {
         // Portada automática: imagen con el mismo nombre que la ROM (ej. Pokemon.png)
         File[] files = romDir.listFiles();
         if (files != null) for (File rom : files) {
-            Uri img = pendingCovers.get(displayName(rom).toLowerCase());
+            Uri img = pendingCovers.get(displayName(rom).toLowerCase(java.util.Locale.ROOT));
             if (img != null && !coverFile(rom).exists()) {
-                try (InputStream in = getContentResolver().openInputStream(img)) {
-                    Bitmap bmp = BitmapFactory.decodeStream(in);
-                    if (bmp != null) try (FileOutputStream out = new FileOutputStream(coverFile(rom))) {
-                        Bitmap.createScaledBitmap(bmp, 400, 500, false)
-                                .compress(Bitmap.CompressFormat.PNG, 100, out);
-                    }
-                } catch (Exception ignored) {}
+                Bitmap bmp = decodeScaledUri(img, 400, 500);
+                if (bmp != null) { writeCoverPng(rom, bmp); bmp.recycle(); }
             }
         }
         pendingCovers.clear();
@@ -698,14 +796,14 @@ public class MainActivity extends Activity {
                     scanFolderRec(tree, id, counts, depth + 1);
                     continue;
                 }
-                String low = name.toLowerCase();
+                String low = name.toLowerCase(java.util.Locale.ROOT);
                 Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
                 if (low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".webp")) {
-                    pendingCovers.put(name.substring(0, name.lastIndexOf('.')).toLowerCase(), doc);
+                    pendingCovers.put(name.substring(0, name.lastIndexOf('.')).toLowerCase(java.util.Locale.ROOT), doc);
                     continue;
                 }
                 if (low.endsWith(".zip")) {
-                    int n = extractZipRoms(doc);
+                    int n = extractZipRoms(doc, false);
                     if (n > 0) counts[0] += n; else counts[1]++;
                 } else if (low.endsWith(".gba") || low.endsWith(".gb") ||
                         low.endsWith(".gbc") || low.endsWith(".sgb")) {
@@ -717,29 +815,32 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private int extractZipRoms(Uri uri) {
+    private int extractZipRoms(Uri uri, boolean overwriteExisting) {
         int count = 0;
         try (InputStream raw = getContentResolver().openInputStream(uri);
              ZipInputStream zip = new ZipInputStream(raw)) {
             ZipEntry entry; byte[] buf = new byte[65536];
             while ((entry = zip.getNextEntry()) != null) {
                 String name = new File(entry.getName()).getName();
-                String low = name.toLowerCase();
+                String low = name.toLowerCase(java.util.Locale.ROOT);
                 if (!entry.isDirectory() && (low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg"))) {
-                    // Portada automática dentro del ZIP: mismo nombre que la ROM
+                    // Portada automática dentro del ZIP: mismo nombre que la ROM.
+                    // Se lee la imagen una sola vez y solo se guarda si esa ROM
+                    // existe (antes podía crear portadas de ROMs inexistentes).
                     String base = name.substring(0, name.lastIndexOf('.'));
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    byte[] ibuf = new byte[65536]; int in2;
+                    while ((in2 = zip.read(ibuf)) > 0 && bos.size() < 8 * 1024 * 1024)
+                        bos.write(ibuf, 0, in2);
                     for (String ext : new String[]{".gba", ".gb", ".gbc", ".sgb"}) {
                         File romGuess = new File(romDir, base + ext);
-                        if (!coverFile(romGuess).exists()) {
-                            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                            byte[] ibuf = new byte[65536]; int in2;
-                            while ((in2 = zip.read(ibuf)) > 0 && bos.size() < 8 * 1024 * 1024) bos.write(ibuf, 0, in2);
+                        if (romGuess.exists() && !coverFile(romGuess).exists()) {
                             byte[] imgBytes = bos.toByteArray();
                             Bitmap bmp = BitmapFactory.decodeByteArray(imgBytes, 0, imgBytes.length);
-                            if (bmp != null) try (FileOutputStream out = new FileOutputStream(coverFile(romGuess))) {
-                                Bitmap.createScaledBitmap(bmp, 400, 500, false)
-                                        .compress(Bitmap.CompressFormat.PNG, 100, out);
-                            } catch (Exception ignored) {}
+                            if (bmp != null) {
+                                writeCoverPng(romGuess, bmp);
+                                bmp.recycle();
+                            }
                             break;
                         }
                     }
@@ -748,16 +849,8 @@ public class MainActivity extends Activity {
                 if (entry.isDirectory() || !(low.endsWith(".gba") || low.endsWith(".gb") ||
                         low.endsWith(".gbc") || low.endsWith(".sgb"))) continue;
                 File dst = new File(romDir, name);
-                long total = 0; boolean tooBig = false;
-                try (FileOutputStream out = new FileOutputStream(dst)) {
-                    int n;
-                    while ((n = zip.read(buf)) > 0) {
-                        total += n;
-                        if (total > 64L * 1024 * 1024) { tooBig = true; break; }
-                        out.write(buf, 0, n);
-                    }
-                }
-                if (tooBig) dst.delete(); else count++;
+                if (dst.exists() && !overwriteExisting) continue;
+                if (writeStreamAtomic(zip, dst, 64L * 1024 * 1024)) count++;
             }
         } catch (Exception ignored) {}
         return count;
@@ -797,17 +890,8 @@ public class MainActivity extends Activity {
                 if (base.isEmpty()) continue;
                 File dir = new File(getFilesDir(), name.substring(0, name.indexOf('/')));
                 dir.mkdirs();
-                long total = 0; boolean tooBig = false;
-                File dst = new File(dir, base);
-                try (FileOutputStream out = new FileOutputStream(dst)) {
-                    int n;
-                    while ((n = zip.read(buf)) > 0) {
-                        total += n;
-                        if (total > 64L * 1024 * 1024) { tooBig = true; break; }
-                        out.write(buf, 0, n);
-                    }
-                }
-                if (tooBig) dst.delete(); else count++;
+                // Atómico: un respaldo cortado no deja partidas a medias.
+                if (writeStreamAtomic(zip, new File(dir, base), 64L * 1024 * 1024)) count++;
             }
         } catch (Exception ignored) {}
         return count > 0;
@@ -823,13 +907,81 @@ public class MainActivity extends Activity {
         return uri.getLastPathSegment();
     }
 
-    private boolean copyUri(Uri uri, File dst) {
-        try (InputStream in = getContentResolver().openInputStream(uri);
-             FileOutputStream out = new FileOutputStream(dst)) {
-            byte[] buf = new byte[65536]; int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+    /**
+     * Copia un flujo a destino vía temporal: si falla o excede el límite, no
+     * queda un archivo parcial que parezca una ROM/partida válida.
+     */
+    private static boolean writeStreamAtomic(InputStream in, File dst, long maxBytes) {
+        File tmp = new File(dst.getAbsolutePath() + ".tmp");
+        try {
+            if (dst.getParentFile() != null) dst.getParentFile().mkdirs();
+            long total = 0;
+            byte[] buf = new byte[65536];
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > maxBytes) { tmp.delete(); return false; }
+                    out.write(buf, 0, n);
+                }
+                out.getFD().sync();
+            }
+            if (total == 0) { tmp.delete(); return false; }
+            if (tmp.renameTo(dst)) return true;
+            // Algunos sistemas no renombran sobre un destino existente.
+            try (FileInputStream tin = new FileInputStream(tmp);
+                 FileOutputStream out = new FileOutputStream(dst)) {
+                int n;
+                while ((n = tin.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            tmp.delete();
             return true;
+        } catch (Exception e) {
+            tmp.delete();
+            return false;
+        }
+    }
+
+    private boolean copyUri(Uri uri, File dst) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            return in != null && writeStreamAtomic(in, dst, 64L * 1024 * 1024);
         } catch (Exception e) { return false; }
+    }
+
+    private Bitmap decodeScaledUri(Uri uri, int w, int h) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                BitmapFactory.decodeStream(in, null, bounds);
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= w
+                    && bounds.outHeight / (sample * 2) >= h) sample *= 2;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                return BitmapFactory.decodeStream(in, null, opts);
+            }
+        } catch (Exception e) { return null; }
+    }
+
+    private void writeCoverPng(File rom, Bitmap bmp) {
+        Bitmap scaled = Bitmap.createScaledBitmap(bmp, 400, 500, true);
+        File tmp = new File(coverFile(rom).getAbsolutePath() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            scaled.compress(Bitmap.CompressFormat.PNG, 100, out);
+        } catch (Exception e) {
+            tmp.delete();
+            if (scaled != bmp) scaled.recycle();
+            return;
+        }
+        if (!tmp.renameTo(coverFile(rom))) {
+            coverFile(rom).delete();
+            tmp.renameTo(coverFile(rom));
+        }
+        if (scaled != bmp) scaled.recycle();
     }
 
     private interface Chooser { void onChoose(int i); }
@@ -847,56 +999,60 @@ public class MainActivity extends Activity {
         box.setPadding(dp(20), dp(10), dp(20), dp(10));
         scroll.addView(box);
 
-        addSettingButton(box, "🎨 Tema: " + Prefs.TEMAS[prefs.tema()], v ->
-                choose("Tema", Prefs.TEMAS, prefs.tema(), i -> { prefs.set("tema", i); buildUi(); }));
-        addSettingButton(box, "🕹 Estilo de botones: " + Prefs.ESTILOS_BOTON[prefs.estiloBoton()], v ->
-                choose("Estilo de botones", Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
-                        i -> prefs.set("estiloBoton", i)));
-        addSettingButton(box, "▦ Vista biblioteca: " + Prefs.VISTAS[prefs.vista()], v ->
-                choose("Vista", Prefs.VISTAS, prefs.vista(), i -> { prefs.set("vista", i); buildUi(); }));
+        addSection(box, "📚 Biblioteca");
+        addChoiceSetting(box, "🎨 Tema", Prefs.TEMAS, prefs.tema(),
+                i -> { prefs.set("tema", i); buildUi(); });
+        addChoiceSetting(box, "▦ Vista biblioteca", Prefs.VISTAS, prefs.vista(),
+                i -> { prefs.set("vista", i); buildUi(); });
+        addToggle(box, "🔎 Escaneo automático de carpeta al iniciar", prefs.escaneoAutomatico(),
+                v -> prefs.set("escaneoAutomatico", v));
+        addSettingButton(box, prefs.texto("carpetaRoms", "").isEmpty() ?
+                "📁 Elegir carpeta de ROMs" : "📁 Cambiar carpeta de ROMs (guardada)",
+                v -> pickRomFolder());
 
+        addSection(box, "🕹 Controles");
+        addChoiceSetting(box, "🕹 Estilo de botones", Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
+                i -> prefs.set("estiloBoton", i));
         addSlider(box, "Opacidad de botones", prefs.opacidad(), 30, 100,
                 v -> prefs.set("opacidad", v));
         addSlider(box, "Tamaño de botones", prefs.tamanoBotones(), 70, 140,
                 v -> prefs.set("tamano", v));
-        addSettingButton(box, "🔘 Tamaño preferido: " + Prefs.TAMANOS_BOTONES[prefs.tamanoPreset()] + " (Chico/Mediano/Grande)", v ->
-                choose("Tamaño de botones", Prefs.TAMANOS_BOTONES, prefs.tamanoPreset(),
-                        i -> prefs.set("tamano", Prefs.TAMANO_BOTONES_VALOR[i])));
-        addSettingButton(box, "📐 Pantalla del juego: " + Prefs.ESCALA_PANTALLA[prefs.escalaPantalla()], v ->
-                choose("Pantalla del juego", Prefs.ESCALA_PANTALLA, prefs.escalaPantalla(),
-                        i -> prefs.set("escalaPantalla", i)));
-        addToggle(box, "🔎 Escaneo automático de carpeta al iniciar", prefs.escaneoAutomatico(),
-                v -> prefs.set("escaneoAutomatico", v));
-        addSettingButton(box, prefs.texto("carpetaRoms", "").isEmpty() ?
-                "📁 Elegir carpeta de ROMs" : "📁 Cambiar carpeta de ROMs (guardada)", v -> pickRomFolder());
+        addChoiceSetting(box, "🔘 Tamaño preferido (Chico/Mediano/Grande)",
+                Prefs.TAMANOS_BOTONES, prefs.tamanoPreset(),
+                i -> prefs.set("tamano", Prefs.TAMANO_BOTONES_VALOR[i]));
         addToggle(box, "Vibración al tocar", prefs.vibracion(), v -> prefs.set("vibracion", v));
-        addToggle(box, "Sonido", prefs.sonido(), v -> prefs.set("sonido", v));
-        addSettingButton(box, "📺 Filtro de pantalla: " + Prefs.FILTROS[prefs.filtroPantalla()], v ->
-                choose("Filtro de pantalla", Prefs.FILTROS, prefs.filtroPantalla(),
-                        i -> { prefs.set("filtroPantalla", i); prefs.set("filtro", i == 1); }));
-        addToggle(box, "Turbo botón A", prefs.turboA(), v -> prefs.set("turboA", v));
-        addToggle(box, "Turbo botón B", prefs.turboB(), v -> prefs.set("turboB", v));
-        addToggle(box, "Botones macro A+B y L+R", prefs.macros(), v -> prefs.set("macros", v));
-        addSettingButton(box, "🔄 Orientación: " + Prefs.ORIENTACIONES[prefs.orientacion()], v ->
-                choose("Orientación del juego", Prefs.ORIENTACIONES, prefs.orientacion(),
-                        i -> prefs.set("orientacion", i)));
-        addSettingButton(box, "🖼 Relleno de pantalla: " + Prefs.MARCOS[prefs.marco()], v ->
-                choose("Relleno de pantalla (estilo consola)", Prefs.MARCOS, prefs.marco(), i -> prefs.set("marco", i)));
-        addSettingButton(box, "🎮 Carcasa horizontal: " + Prefs.CARCASAS_HORIZONTAL[prefs.carcasaHorizontal()], v ->
-                choose("Carcasa horizontal", Prefs.CARCASAS_HORIZONTAL, prefs.carcasaHorizontal(),
-                        i -> prefs.set("carcasaHorizontal", i)));
-        addSettingButton(box, "⚡ Rendimiento: " + Prefs.RENDIMIENTO[prefs.rendimiento()], v ->
-                choose("Rendimiento", Prefs.RENDIMIENTO, prefs.rendimiento(), i -> prefs.set("rendimiento", i)));
-        addToggle(box, "Perfil de controles por juego", prefs.perfilPorJuego(), v -> prefs.set("perfilPorJuego", v));
-        addToggle(box, "💾 Guardado automático de estado (guarda al salir/cerrar y carga al abrir)",
-                prefs.estadoAutomatico(), v -> prefs.set("estadoAutomatico", v));
-        addSettingButton(box, "🎮 Consola para juegos GB/GBC: " + Prefs.MODELOS_GB[prefs.modeloGb()], v ->
-                choose("Consola para juegos GB/GBC", Prefs.MODELOS_GB, prefs.modeloGb(),
-                        i -> prefs.set("modeloGb", i)));
+        addToggle(box, "Perfil de controles por juego", prefs.perfilPorJuego(),
+                v -> prefs.set("perfilPorJuego", v));
         addSettingButton(box, "↺ Restablecer posición de botones", v -> {
             prefs.borrarPosiciones();
             Toast.makeText(this, "Posiciones restablecidas", Toast.LENGTH_SHORT).show();
         });
+
+        addSection(box, "📺 Pantalla");
+        addChoiceSetting(box, "📐 Pantalla del juego", Prefs.ESCALA_PANTALLA,
+                prefs.escalaPantalla(), i -> prefs.set("escalaPantalla", i));
+        addChoiceSetting(box, "📺 Filtro de pantalla", Prefs.FILTROS, prefs.filtroPantalla(),
+                i -> { prefs.set("filtroPantalla", i); prefs.set("filtro", i == 1); });
+        addChoiceSetting(box, "🔄 Orientación", Prefs.ORIENTACIONES, prefs.orientacion(),
+                i -> prefs.set("orientacion", i));
+        addChoiceSetting(box, "🖼 Relleno de pantalla", Prefs.MARCOS, prefs.marco(),
+                i -> prefs.set("marco", i));
+        addChoiceSetting(box, "🎮 Carcasa horizontal", Prefs.CARCASAS_HORIZONTAL,
+                prefs.carcasaHorizontal(), i -> prefs.set("carcasaHorizontal", i));
+
+        addSection(box, "🎮 Juego");
+        addToggle(box, "Sonido", prefs.sonido(), v -> prefs.set("sonido", v));
+        addToggle(box, "Turbo botón A", prefs.turboA(), v -> prefs.set("turboA", v));
+        addToggle(box, "Turbo botón B", prefs.turboB(), v -> prefs.set("turboB", v));
+        addToggle(box, "Botones macro A+B y L+R", prefs.macros(), v -> prefs.set("macros", v));
+        addChoiceSetting(box, "⚡ Rendimiento", Prefs.RENDIMIENTO, prefs.rendimiento(),
+                i -> prefs.set("rendimiento", i));
+        addToggle(box, "💾 Guardado automático de estado (guarda al salir/cerrar y carga al abrir)",
+                prefs.estadoAutomatico(), v -> prefs.set("estadoAutomatico", v));
+        addChoiceSetting(box, "🎮 Consola para juegos GB/GBC", Prefs.MODELOS_GB, prefs.modeloGb(),
+                i -> prefs.set("modeloGb", i));
+
+        addSection(box, "💾 Respaldo");
         addSettingButton(box, "💾 Exportar respaldo (partidas/estados/carátulas)", v -> {
             Intent out = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             out.setType("application/zip");
@@ -910,7 +1066,7 @@ public class MainActivity extends Activity {
         });
 
         TextView about = new TextView(this);
-        about.setText("\nOrange GBA 1.8 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+        about.setText("\nOrange GBA 1.12 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
                 "Interfaz y puente propios. Sin juegos incluidos.");
@@ -921,11 +1077,35 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Listo", null).show();
     }
 
-    private void addSettingButton(LinearLayout box, String text, View.OnClickListener click) {
+    private void addSection(LinearLayout box, String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(acento());
+        t.setTextSize(16);
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.setPadding(0, dp(16), 0, dp(4));
+        box.addView(t);
+    }
+
+    /** Opción con lista: la etiqueta se actualiza al elegir, sin cerrar Personalizar. */
+    private void addChoiceSetting(LinearLayout box, String label, String[] opts,
+                                  int current, Chooser cb) {
+        Button b = addSettingButton(box, label + ": " + opts[current], null);
+        final int[] selected = {current};
+        b.setOnClickListener(v -> choose(label, opts, selected[0], i -> {
+            selected[0] = i;
+            b.setText(label + ": " + opts[i]);
+            cb.onChoose(i);
+        }));
+    }
+
+    private Button addSettingButton(LinearLayout box, String text, View.OnClickListener click) {
         Button b = new Button(this);
         b.setText(text); b.setAllCaps(false); b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        b.setOnClickListener(click);
+        b.setMinHeight(dp(48));
+        if (click != null) b.setOnClickListener(click);
         box.addView(b);
+        return b;
     }
 
     private interface IntCb { void onValue(int v); }
@@ -940,10 +1120,11 @@ public class MainActivity extends Activity {
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 t.setText(label + ": " + (p + min) + "%");
-                cb.onValue(p + min);
             }
             @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                cb.onValue(s.getProgress() + min);
+            }
         });
         box.addView(bar);
     }
@@ -951,6 +1132,7 @@ public class MainActivity extends Activity {
     private void addToggle(LinearLayout box, String label, boolean value, BoolCb cb) {
         android.widget.CheckBox check = new android.widget.CheckBox(this);
         check.setText(label); check.setChecked(value);
+        check.setMinHeight(dp(48));
         check.setOnCheckedChangeListener((v, checked) -> cb.onValue(checked));
         box.addView(check);
     }

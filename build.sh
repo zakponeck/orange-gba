@@ -72,7 +72,8 @@ for ABI in arm64-v8a armeabi-v7a; do
   "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$WORK/apk/lib/$ABI/liborangemp.so" || true
 done
 
-# 2) Recursos + manifiesto
+# 2) Recursos + manifiesto (limpio: clases/R viejos no deben quedar en el APK)
+rm -rf "$WORK/classes" "$WORK/gen"
 BT="$ANDROID_HOME/build-tools/35.0.0"
 PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar"
 "$BT/aapt2" compile --dir app/src/main/res -o "$WORK/res.zip"
@@ -121,6 +122,18 @@ OUT="$ROOT/Orange-GBA-v$VERSION.apk"
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-type PKCS12 \
   --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
   --out "$OUT" "$WORK/orange-aligned.apk"
-"$BT/apksigner" verify --print-certs "$OUT" | grep -E "DN:|SHA-256" || true
+"$BT/apksigner" verify --print-certs "$OUT" | grep -E "DN:|SHA-256"
+# Verificación de instalación: resources.arsc y .so sin comprimir (stored),
+# alineación OK. Un resources.arsc comprimido causó «No se instaló la app».
+"$BT/zipalign" -c -p 4 "$OUT"
+python3 - "$OUT" <<'PYEOF'
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+bad = [i.filename for i in z.infolist()
+       if (i.filename == "resources.arsc" or i.filename.endswith(".so"))
+       and i.compress_type != zipfile.ZIP_STORED]
+assert not bad, f"Comprimidos (deben ir stored): {bad}"
+print("resources.arsc y librerías .so: stored OK")
+PYEOF
 ls -lh "$OUT"
 echo "APK listo: $OUT"

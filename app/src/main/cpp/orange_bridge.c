@@ -118,8 +118,8 @@ static struct {
     void (*cheat_set)(unsigned, bool, const char*);
 } R;
 
-#define MAX_W 240
-#define MAX_H 160
+#define MAX_W 256
+#define MAX_H 224
 static uint16_t framebuf[MAX_W * MAX_H];
 static unsigned frame_w = MAX_W, frame_h = MAX_H;
 static volatile int buttons[16];
@@ -192,14 +192,19 @@ static void video_cb(const void* data, unsigned width, unsigned height, size_t p
         memcpy(framebuf + y * MAX_W, src + y * pitch, width * 2);
 }
 
+#define AUDIO_MASK (AUDIO_CAP - 1)
 static void audio_push(const int16_t* samples, size_t frames) {
+    size_t count = frames * 2;
     pthread_mutex_lock(&audio_lock);
-    for (size_t i = 0; i < frames * 2; i++) {
-        size_t next = (audio_head + 1) % AUDIO_CAP;
-        if (next == audio_tail) break; // lleno: descartar
-        audio_buf[audio_head] = samples[i];
-        audio_head = next;
-    }
+    size_t used = (audio_head - audio_tail) & AUDIO_MASK;
+    size_t room = AUDIO_CAP - 1 - used;
+    if (count > room) count = room; // lleno: descartar el exceso
+    size_t first = AUDIO_CAP - audio_head;
+    if (first > count) first = count;
+    memcpy(audio_buf + audio_head, samples, first * sizeof(int16_t));
+    if (count > first)
+        memcpy(audio_buf, samples + first, (count - first) * sizeof(int16_t));
+    audio_head = (audio_head + count) & AUDIO_MASK;
     pthread_mutex_unlock(&audio_lock);
 }
 static void audio_cb(int16_t l, int16_t r) { int16_t s[2] = {l, r}; audio_push(s, 1); }
@@ -219,8 +224,16 @@ Java_com_zakponeck_orangegba_Native_loadCore(JNIEnv* env, jclass clazz, jstring 
     const char* path = (*env)->GetStringUTFChars(env, corePath, NULL);
     const char* sd = (*env)->GetStringUTFChars(env, sysDir, NULL);
     const char* vd = (*env)->GetStringUTFChars(env, saveDir, NULL);
+    if (!path || !sd || !vd) {
+        if (path) (*env)->ReleaseStringUTFChars(env, corePath, path);
+        if (sd) (*env)->ReleaseStringUTFChars(env, sysDir, sd);
+        if (vd) (*env)->ReleaseStringUTFChars(env, saveDir, vd);
+        return JNI_FALSE;
+    }
     strncpy(system_dir, sd, sizeof(system_dir) - 1);
+    system_dir[sizeof(system_dir) - 1] = '\0';
     strncpy(save_dir, vd, sizeof(save_dir) - 1);
+    save_dir[sizeof(save_dir) - 1] = '\0';
     if (!core_handle) core_handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     (*env)->ReleaseStringUTFChars(env, corePath, path);
     (*env)->ReleaseStringUTFChars(env, sysDir, sd);
@@ -260,11 +273,18 @@ Java_com_zakponeck_orangegba_Native_setGbModel(JNIEnv* env, jclass clazz, jstrin
 JNIEXPORT jboolean JNICALL
 Java_com_zakponeck_orangegba_Native_loadGame(JNIEnv* env, jclass clazz, jstring romPath) {
     (void)clazz;
+    if (!R.load_game) return JNI_FALSE;
     const char* path = (*env)->GetStringUTFChars(env, romPath, NULL);
+    if (!path) return JNI_FALSE;
     // Leer ROM completa (need_fullpath=false en mGBA)
     FILE* f = fopen(path, "rb");
     if (!f) { (*env)->ReleaseStringUTFChars(env, romPath, path); return JNI_FALSE; }
     fseek(f, 0, SEEK_END); long size = ftell(f); fseek(f, 0, SEEK_SET);
+    if (size <= 0 || size > 64L * 1024 * 1024) {
+        fclose(f);
+        (*env)->ReleaseStringUTFChars(env, romPath, path);
+        return JNI_FALSE;
+    }
     void* data = malloc(size);
     if (!data || fread(data, 1, size, f) != (size_t)size) {
         fclose(f); free(data);
@@ -281,7 +301,7 @@ Java_com_zakponeck_orangegba_Native_loadGame(JNIEnv* env, jclass clazz, jstring 
 
 JNIEXPORT void JNICALL
 Java_com_zakponeck_orangegba_Native_runFrame(JNIEnv* env, jclass clazz) {
-    (void)env; (void)clazz; R.run();
+    (void)env; (void)clazz; if (R.run) R.run();
 }
 
 JNIEXPORT jint JNICALL
@@ -301,12 +321,16 @@ Java_com_zakponeck_orangegba_Native_drainAudio(JNIEnv* env, jclass clazz, jshort
     (void)clazz;
     jsize cap = (*env)->GetArrayLength(env, out);
     int16_t tmp[8192];
-    size_t n = 0;
+    size_t want = (size_t)cap;
+    if (want > sizeof(tmp) / sizeof(tmp[0])) want = sizeof(tmp) / sizeof(tmp[0]);
     pthread_mutex_lock(&audio_lock);
-    while (audio_tail != audio_head && n < (size_t)cap && n < sizeof(tmp) / 2) {
-        tmp[n++] = audio_buf[audio_tail];
-        audio_tail = (audio_tail + 1) % AUDIO_CAP;
-    }
+    size_t avail = (audio_head - audio_tail) & AUDIO_MASK;
+    size_t n = avail < want ? avail : want;
+    size_t first = AUDIO_CAP - audio_tail;
+    if (first > n) first = n;
+    memcpy(tmp, audio_buf + audio_tail, first * sizeof(int16_t));
+    if (n > first) memcpy(tmp + first, audio_buf, (n - first) * sizeof(int16_t));
+    audio_tail = (audio_tail + n) & AUDIO_MASK;
     pthread_mutex_unlock(&audio_lock);
     if (n) (*env)->SetShortArrayRegion(env, out, 0, (jsize)n, tmp);
     return (jint)n;
@@ -320,18 +344,19 @@ Java_com_zakponeck_orangegba_Native_setButton(JNIEnv* env, jclass clazz, jint id
 
 JNIEXPORT void JNICALL
 Java_com_zakponeck_orangegba_Native_reset(JNIEnv* env, jclass clazz) {
-    (void)env; (void)clazz; R.reset();
+    (void)env; (void)clazz; if (R.reset) R.reset();
 }
 
 JNIEXPORT jbyteArray JNICALL
 Java_com_zakponeck_orangegba_Native_serialize(JNIEnv* env, jclass clazz) {
     (void)clazz;
+    if (!R.serialize_size || !R.serialize) return NULL;
     size_t size = R.serialize_size();
     if (!size) return NULL;
     void* buf = malloc(size);
     if (!buf || !R.serialize(buf, size)) { free(buf); return NULL; }
     jbyteArray arr = (*env)->NewByteArray(env, (jsize)size);
-    (*env)->SetByteArrayRegion(env, arr, 0, (jsize)size, (jbyte*)buf);
+    if (arr) (*env)->SetByteArrayRegion(env, arr, 0, (jsize)size, (jbyte*)buf);
     free(buf);
     return arr;
 }
@@ -339,8 +364,11 @@ Java_com_zakponeck_orangegba_Native_serialize(JNIEnv* env, jclass clazz) {
 JNIEXPORT jboolean JNICALL
 Java_com_zakponeck_orangegba_Native_unserialize(JNIEnv* env, jclass clazz, jbyteArray data) {
     (void)clazz;
+    if (!R.unserialize || !data) return JNI_FALSE;
     jsize size = (*env)->GetArrayLength(env, data);
+    if (size <= 0) return JNI_FALSE;
     void* buf = malloc(size);
+    if (!buf) return JNI_FALSE;
     (*env)->GetByteArrayRegion(env, data, 0, size, (jbyte*)buf);
     bool ok = R.unserialize(buf, size);
     free(buf);
@@ -350,17 +378,19 @@ Java_com_zakponeck_orangegba_Native_unserialize(JNIEnv* env, jclass clazz, jbyte
 JNIEXPORT jbyteArray JNICALL
 Java_com_zakponeck_orangegba_Native_getSaveRam(JNIEnv* env, jclass clazz) {
     (void)clazz;
+    if (!R.get_memory_size || !R.get_memory_data) return NULL;
     size_t size = R.get_memory_size(RETRO_MEMORY_SAVE_RAM);
     void* data = R.get_memory_data(RETRO_MEMORY_SAVE_RAM);
     if (!size || !data) return NULL;
     jbyteArray arr = (*env)->NewByteArray(env, (jsize)size);
-    (*env)->SetByteArrayRegion(env, arr, 0, (jsize)size, (jbyte*)data);
+    if (arr) (*env)->SetByteArrayRegion(env, arr, 0, (jsize)size, (jbyte*)data);
     return arr;
 }
 
 JNIEXPORT void JNICALL
 Java_com_zakponeck_orangegba_Native_setSaveRam(JNIEnv* env, jclass clazz, jbyteArray data) {
     (void)clazz;
+    if (!R.get_memory_size || !R.get_memory_data || !data) return;
     size_t size = R.get_memory_size(RETRO_MEMORY_SAVE_RAM);
     void* dst = R.get_memory_data(RETRO_MEMORY_SAVE_RAM);
     if (!size || !dst) return;
@@ -372,8 +402,9 @@ Java_com_zakponeck_orangegba_Native_setSaveRam(JNIEnv* env, jclass clazz, jbyteA
 JNIEXPORT void JNICALL
 Java_com_zakponeck_orangegba_Native_unload(JNIEnv* env, jclass clazz) {
     (void)env; (void)clazz;
-    R.unload_game();
-    R.deinit();
+    if (R.unload_game) R.unload_game();
+    if (R.deinit) R.deinit();
+    frame_w = MAX_W; frame_h = MAX_H;
     memset((void*)buttons, 0, sizeof(buttons));
     pthread_mutex_lock(&audio_lock);
     audio_head = audio_tail = 0;

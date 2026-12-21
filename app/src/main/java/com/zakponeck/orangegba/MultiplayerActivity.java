@@ -42,6 +42,11 @@ public class MultiplayerActivity extends Activity {
     private final Map<Integer, Integer> padPlayer = new HashMap<>();
     private volatile boolean running = false;
     private volatile boolean paused = false;
+    private volatile boolean destroyed = false;
+    private Thread renderThread, audioThread;
+    /** Pausa/descarga en orden, sin bloquear la UI ni competir entre sí. */
+    private final java.util.concurrent.ExecutorService nativeExec =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
     private AudioTrack audio;
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
@@ -67,6 +72,7 @@ public class MultiplayerActivity extends Activity {
         menu.setText("☰");
         menu.setTextColor(Color.WHITE);
         menu.setBackground(circle(0xCC3A2410));
+        menu.setContentDescription("Menú multijugador");
         menu.setOnClickListener(v -> showMenu());
         FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         mlp.topMargin = dp(4);
@@ -76,6 +82,7 @@ public class MultiplayerActivity extends Activity {
 
         new Thread(() -> {
             int ret = MultiplayerNative.load(rom1, rom2, save1, save2);
+            if (destroyed) { if (ret >= 0) MultiplayerNative.unload(); return; }
             runOnUiThread(() -> {
                 if (ret < 0) {
                     Toast.makeText(this, ret == -2
@@ -218,7 +225,7 @@ public class MultiplayerActivity extends Activity {
     private void startRender() {
         for (int p = 0; p < 2; p++)
             buffers[p] = ByteBuffer.allocateDirect(256 * 224 * 2).order(ByteOrder.nativeOrder());
-        new Thread(() -> {
+        renderThread = new Thread(() -> {
             while (running) {
                 for (int p = 0; p < 2; p++) {
                     int wh = MultiplayerNative.copyFrame(p, buffers[p]);
@@ -233,7 +240,8 @@ public class MultiplayerActivity extends Activity {
                 }
                 try { Thread.sleep(16); } catch (InterruptedException ignored) {}
             }
-        }).start();
+        }, "orange-mp-render");
+        renderThread.start();
     }
 
     private void startAudio() {
@@ -252,14 +260,15 @@ public class MultiplayerActivity extends Activity {
                 .setBufferSizeInBytes(Math.max(min, rate / 5))
                 .build();
         audio.play();
-        new Thread(() -> {
+        audioThread = new Thread(() -> {
             short[] buf = new short[4096];
             while (running) {
                 int n = paused ? 0 : MultiplayerNative.drainAudio(buf);
                 if (n > 0) audio.write(buf, 0, n);
                 else try { Thread.sleep(10); } catch (InterruptedException ignored) {}
             }
-        }).start();
+        }, "orange-mp-audio");
+        audioThread.start();
     }
 
     private void showMenu() {
@@ -303,7 +312,7 @@ public class MultiplayerActivity extends Activity {
 
     private void setPausedUi(boolean p) {
         paused = p;
-        if (running) new Thread(() -> MultiplayerNative.setPaused(p)).start();
+        if (running) nativeExec.execute(() -> MultiplayerNative.setPaused(p));
     }
 
     private void hideBars() {
@@ -354,18 +363,23 @@ public class MultiplayerActivity extends Activity {
     @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
         int key = padKey(keyCode);
         if (key != 0) {
-            int p = playerForPad(event.getDeviceId());
-            padMask[p] &= ~key; applyKeys(p);
+            Integer p = padPlayer.get(event.getDeviceId());
+            if (p != null) { padMask[p] &= ~key; applyKeys(p); }
             return true;
         }
         return super.onKeyUp(keyCode, event);
     }
 
+    private static float axis(MotionEvent e, int stick, int hat) {
+        float a = e.getAxisValue(stick), b = e.getAxisValue(hat);
+        return Math.abs(b) > Math.abs(a) ? b : a;
+    }
+
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
         if ((event.getSource() & android.view.InputDevice.SOURCE_JOYSTICK) != 0) {
             int p = playerForPad(event.getDeviceId());
-            float x = event.getAxisValue(MotionEvent.AXIS_X);
-            float y = event.getAxisValue(MotionEvent.AXIS_Y);
+            float x = axis(event, MotionEvent.AXIS_X, MotionEvent.AXIS_HAT_X);
+            float y = axis(event, MotionEvent.AXIS_Y, MotionEvent.AXIS_HAT_Y);
             int dirs = MultiplayerNative.LEFT | MultiplayerNative.RIGHT
                     | MultiplayerNative.UP | MultiplayerNative.DOWN;
             padMask[p] &= ~dirs;
@@ -381,20 +395,33 @@ public class MultiplayerActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
-        if (running && !paused) MultiplayerNative.setPaused(true);
+        if (running && !paused)
+            nativeExec.execute(() -> MultiplayerNative.setPaused(true));
     }
 
     @Override protected void onResume() {
         super.onResume();
         hideBars();
-        if (running && !paused) MultiplayerNative.setPaused(false);
+        if (running && !paused)
+            nativeExec.execute(() -> MultiplayerNative.setPaused(false));
     }
 
     @Override protected void onDestroy() {
+        destroyed = true;
         boolean wasRunning = running;
         running = false;
         if (audio != null) { try { audio.stop(); audio.release(); } catch (Exception ignored) {} }
-        if (wasRunning) new Thread(MultiplayerNative::unload).start();
+        // Esperar a render/audio antes de descargar el núcleo: antes podían
+        // llamar a copyFrame/drainAudio con el núcleo ya liberado.
+        joinQuietly(renderThread);
+        joinQuietly(audioThread);
+        if (wasRunning) nativeExec.execute(MultiplayerNative::unload);
+        nativeExec.shutdown();
         super.onDestroy();
+    }
+
+    private static void joinQuietly(Thread t) {
+        if (t == null) return;
+        try { t.join(700); } catch (InterruptedException ignored) {}
     }
 }
