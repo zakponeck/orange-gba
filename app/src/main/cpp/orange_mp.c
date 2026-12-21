@@ -65,6 +65,22 @@ static volatile bool mpPaused = false;
 static struct timespec paceDeadline[MP_PLAYERS];
 static bool paceInit[MP_PLAYERS] = {false, false};
 
+// ---------- Netplay WiFi determinista ----------
+// Ambos teléfonos simulan las dos instancias; solo viajan los botones,
+// indexados por cuadro. Cada hilo espera a tener la entrada de ambos
+// jugadores para el siguiente cuadro antes de aplicarla.
+#define NET_RING 8192
+static volatile bool netplay = false;
+static volatile bool netAbort = false;
+static int netInputs[MP_PLAYERS][NET_RING];
+static volatile bool netHave[MP_PLAYERS][NET_RING];
+static volatile uint32_t netFrame[MP_PLAYERS] = {0, 0};
+static uint32_t netConsumed[MP_PLAYERS] = {0, 0};
+static uint32_t netHash[MP_PLAYERS][1024];
+static pthread_mutex_t netLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t netCond = PTHREAD_COND_INITIALIZER;
+static volatile int audioPlayer = 0;
+
 // Audio del jugador 1 (anillo estéreo int16)
 static int16_t audioBuf[MP_AUDIO_CAP];
 static size_t audioHead = 0, audioTail = 0;
@@ -90,6 +106,15 @@ static void mpPostVideo(struct mAVStream* stream, const mColor* buffer, size_t s
     for (unsigned y = 0; y < h; y++)
         memcpy(p->frame + y * MP_MAX_W, buffer + y * stride, w * sizeof(mColor));
     p->frameCount++;
+    if (netplay) {
+        uint32_t hash = 2166136261u;
+        for (unsigned y = 0; y < h; y++)
+            for (unsigned x = 0; x < w; x++) {
+                hash ^= p->frame[y * MP_MAX_W + x];
+                hash *= 16777619u;
+            }
+        netHash[p->index][p->frameCount % 1024] = hash;
+    }
     pthread_mutex_unlock(&p->frameLock);
 }
 
@@ -103,14 +128,38 @@ static void mpPostAudio(struct mAVStream* stream, struct mAudioBuffer* buffer) {
                 sizeof(tmp) / sizeof(tmp[0]) / 2 : avail;
         size_t got = mAudioBufferRead(buffer, tmp, want);
         if (!got) break;
-        if (p->index == 0) audioPush(tmp, got * 2);
+        if (p->index == audioPlayer) audioPush(tmp, got * 2);
     }
 }
 
 // Ritmo: ambas pantallas a 59.7275 fps; el lockstep corrige la deriva.
+static uint32_t mapKeys(enum mPlatform platform, int mask);
+
 static void mpFrameCallback(struct mCoreThread* thread) {
     struct MpPlayer* p = (struct MpPlayer*) thread->userData;
-    if (!p || mpPaused) return;
+    if (!p) return;
+    if (netplay) {
+        uint32_t next = ++netFrame[p->index];
+        pthread_mutex_lock(&netLock);
+        while (mpRunning && !netAbort &&
+               !(netHave[0][next % NET_RING] && netHave[1][next % NET_RING])) {
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_nsec += 50000000L;
+            if (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
+            pthread_cond_timedwait(&netCond, &netLock, &ts);
+        }
+        int mask = netInputs[p->index][next % NET_RING];
+        netConsumed[p->index] = next;
+        if (netConsumed[0] >= next && netConsumed[1] >= next) {
+            netHave[0][next % NET_RING] = false;
+            netHave[1][next % NET_RING] = false;
+        }
+        pthread_mutex_unlock(&netLock);
+        if (mpRunning && !netAbort)
+            p->core->setKeys(p->core, mapKeys(mpPlatform, mask));
+    }
+    if (mpPaused) return;
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     if (!paceInit[p->index]) {
@@ -284,7 +333,7 @@ int orange_mp_load(const char* rom1, const char* rom2, const char* save1, const 
         p->core->init(p->core);
         mCoreInitConfig(p->core, "orange-gba-mp");
         p->configInit = true;
-        mCoreConfigSetDefaultValue(&p->core->config, "idleOptimization", "detect");
+        mCoreConfigSetDefaultValue(&p->core->config, "idleOptimization", netplay ? "ignore" : "detect");
         mCoreConfigSetDefaultIntValue(&p->core->config, "audioSync", 0);
         mCoreConfigSetDefaultIntValue(&p->core->config, "videoSync", 0);
         mCoreConfigSetDefaultIntValue(&p->core->config, "rewindEnable", 0);
@@ -363,6 +412,10 @@ fail:
 void orange_mp_unload(void) {
     if (!mpRunning) return;
     mpRunning = false;
+    netAbort = true;
+    pthread_mutex_lock(&netLock);
+    pthread_cond_broadcast(&netCond);
+    pthread_mutex_unlock(&netLock);
     for (int i = 0; i < MP_PLAYERS; i++) mCoreThreadEnd(&players[i].thread);
     for (int i = 0; i < MP_PLAYERS; i++) mCoreThreadJoin(&players[i].thread);
     if (mpPlatform == mPLATFORM_GBA) {
@@ -460,6 +513,42 @@ uint32_t orange_mp_read32(int player, uint32_t address) {
     return players[player].core->busRead32(players[player].core, address);
 }
 
+void orange_mp_set_netplay(bool enabled) {
+    netplay = enabled;
+    netAbort = false;
+    audioPlayer = 0;
+    pthread_mutex_lock(&netLock);
+    memset(netHave, 0, sizeof(netHave));
+    memset(netInputs, 0, sizeof(netInputs));
+    netFrame[0] = netFrame[1] = 0;
+    netConsumed[0] = netConsumed[1] = 0;
+    pthread_cond_broadcast(&netCond);
+    pthread_mutex_unlock(&netLock);
+}
+
+void orange_mp_set_audio_player(int player) {
+    if (player >= 0 && player < MP_PLAYERS) audioPlayer = player;
+}
+
+void orange_mp_push_input(int player, uint32_t frame, int mask) {
+    if (player < 0 || player >= MP_PLAYERS) return;
+    pthread_mutex_lock(&netLock);
+    netInputs[player][frame % NET_RING] = mask;
+    netHave[player][frame % NET_RING] = true;
+    pthread_cond_broadcast(&netCond);
+    pthread_mutex_unlock(&netLock);
+}
+
+uint32_t orange_mp_net_frame(int player) {
+    if (player < 0 || player >= MP_PLAYERS) return 0;
+    return netFrame[player];
+}
+
+uint32_t orange_mp_frame_hash(int player, uint32_t frame) {
+    if (player < 0 || player >= MP_PLAYERS) return 0;
+    return netHash[player][frame % 1024];
+}
+
 // ---------- JNI ----------
 JNIEXPORT jint JNICALL
 Java_com_zakponeck_orangegba_MultiplayerNative_load(JNIEnv* env, jclass clazz,
@@ -523,4 +612,30 @@ Java_com_zakponeck_orangegba_MultiplayerNative_audioRate(JNIEnv* env, jclass cla
 JNIEXPORT jint JNICALL
 Java_com_zakponeck_orangegba_MultiplayerNative_connected(JNIEnv* env, jclass clazz, jint player) {
     (void) env; (void) clazz; return orange_mp_connected(player);
+}
+
+JNIEXPORT void JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_setNetplay(JNIEnv* env, jclass clazz, jboolean enabled) {
+    (void) env; (void) clazz; orange_mp_set_netplay(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_setAudioPlayer(JNIEnv* env, jclass clazz, jint player) {
+    (void) env; (void) clazz; orange_mp_set_audio_player(player);
+}
+
+JNIEXPORT void JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_pushInput(JNIEnv* env, jclass clazz,
+        jint player, jint frame, jint mask) {
+    (void) env; (void) clazz; orange_mp_push_input(player, (uint32_t) frame, mask);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_netFrame(JNIEnv* env, jclass clazz, jint player) {
+    (void) env; (void) clazz; return (jint) orange_mp_net_frame(player);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_frameHash(JNIEnv* env, jclass clazz, jint player, jint frame) {
+    (void) env; (void) clazz; return (jint) orange_mp_frame_hash(player, (uint32_t) frame);
 }

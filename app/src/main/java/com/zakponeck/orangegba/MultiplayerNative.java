@@ -20,4 +20,11 @@ public class MultiplayerNative {
     public static native int drainAudio(short[] out);
     public static native int audioRate();
     public static native int connected(int player);
+
+    // Netplay WiFi determinista: entradas indexadas por cuadro.
+    public static native void setNetplay(boolean enabled);
+    public static native void setAudioPlayer(int player);
+    public static native void pushInput(int player, int frame, int mask);
+    public static native int netFrame(int player);
+    public static native int frameHash(int player, int frame);
 }

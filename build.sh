@@ -62,7 +62,7 @@ for ABI in arm64-v8a armeabi-v7a; do
   cmake --build "$WORK/mgba-mp-$ABI" -j"$(nproc)" --target mgba
   "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" \
     --target="$TRIPLE" -O3 -DNDEBUG -DCOLOR_16_BIT -DCOLOR_5_6_5 \
-    -DBUILD_STATIC -DENABLE_VFS -DENABLE_VFS_FD -DM_CORE_GB -DM_CORE_GBA -DUSE_PTHREADS \
+    -DBUILD_STATIC -DENABLE_DIRECTORIES -DENABLE_VFS -DENABLE_VFS_FD -DM_CORE_GB -DM_CORE_GBA -DUSE_PTHREADS \
     -fPIC -shared \
     -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
     -I"$WORK/mgba/include" -I"$WORK/mgba-mp-$ABI/include" \

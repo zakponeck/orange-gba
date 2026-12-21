@@ -16,11 +16,12 @@ Interfaz propia con personalización:
   x1/x2/x4/x8, pausa, reinicio, sonido estéreo y controles multi-touch.
 - **Consola para juegos GB/GBC** elegible: automática, Game Boy, Game Boy
   Color, Game Boy Advance o Super Game Boy.
-- **Orientación sin reiniciar**: horizontal, vertical tipo GBA SP o automática
-  por sensor al voltear el celular; el juego sigue donde iba.
 - **Multijugador local (cable link)**: pantalla dividida en el mismo teléfono,
   dos instancias unidas por los drivers lockstep de mGBA (GBA y GB/GBC),
   controles táctiles para ambos y soporte de dos mandos.
+- **Multijugador WiFi**: dos teléfonos en la misma red local, cada quien con
+  su pantalla y su guardado; descubrimiento automático de partidas o IP
+  manual.
 
 ## Núcleo de emulación
 
@@ -149,3 +150,32 @@ modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
   original, Game Boy Color, Game Boy Advance o Super Game Boy, elegible en
   ☰ durante el juego (reinicia el juego al cambiar) y en Personalizar. Usa
   la opción `mgba_gb_model` del núcleo mGBA.
+
+- **Multijugador WiFi (dos teléfonos)**: botón «🔗 Multijugador» →
+  «📶 WiFi · Crear partida» en un teléfono y «📶 WiFi · Unirse a partida» en
+  el otro, ambos en la misma red WiFi. Las partidas se descubren solas en
+  la red o se puede escribir la IP del anfitrión. Cada teléfono simula las
+  dos instancias mGBA unidas por cable link lockstep y solo intercambia los
+  botones por UDP indexados por cuadro, con retardo fijo de ~100 ms, pausa
+  coordinada, aviso de desconexión y detección de desincronización por
+  checksum de pantalla. La ROM y el guardado del otro jugador se transfieren
+  automáticamente; cada quien conserva su propio guardado. Limitaciones:
+  misma red WiFi, no se puede mezclar GBA con GB/GBC y los juegos con reloj
+  en tiempo real (RTC) pueden desincronizarse con el tiempo.
+
+## Novedades 1.10
+
+- **Multijugador WiFi (dos teléfonos)**: botón «🔗 Multijugador» →
+  «📶 WiFi · Crear partida» en un teléfono y «📶 WiFi · Unirse a partida» en
+  el otro, ambos en la misma red WiFi. Las partidas se descubren solas en
+  la red o se puede escribir la IP del anfitrión. Cada teléfono simula las
+  dos instancias mGBA unidas por cable link lockstep y solo intercambia los
+  botones por UDP indexados por cuadro, con retardo fijo de ~100 ms, pausa
+  coordinada, aviso de desconexión y detección de desincronización por
+  checksum de pantalla. La ROM y el guardado del otro jugador se transfieren
+  automáticamente; cada quien conserva su propio guardado. Limitaciones:
+  misma red WiFi, no se puede mezclar GBA con GB/GBC y los juegos con reloj
+  en tiempo real (RTC) pueden desincronizarse con el tiempo.
+- Corrección: el puente multijugador ahora se compila con
+  `ENABLE_DIRECTORIES`, igual que libmgba, para que el diseño de
+  `struct mCore` coincida.

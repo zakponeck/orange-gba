@@ -161,8 +161,16 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp3.leftMargin = dp(8);
         actions2.addView(col, lp3);
-        Button multi = chip("🔗 Multijugador local");
-        multi.setOnClickListener(v -> startMultiplayer());
+        Button multi = chip("🔗 Multijugador");
+        multi.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("🔗 Multijugador")
+                .setItems(new String[]{"📱 Mismo teléfono (pantalla dividida)",
+                        "📶 WiFi · Crear partida (dos teléfonos)",
+                        "📶 WiFi · Unirse a partida"}, (d, w) -> {
+                    if (w == 0) startMultiplayer();
+                    else startWifi(w == 1);
+                })
+                .show());
         LinearLayout.LayoutParams lp5 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp5.leftMargin = dp(8);
@@ -372,6 +380,31 @@ public class MainActivity extends Activity {
                             })
                             .setNegativeButton("Cancelar", null)
                             .show();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void startWifi(boolean host) {
+        File[] files = romDir.listFiles((d, n) -> {
+            String s = n.toLowerCase();
+            return s.endsWith(".gba") || s.endsWith(".gb") || s.endsWith(".gbc") || s.endsWith(".sgb");
+        });
+        if (files == null || files.length == 0) {
+            Toast.makeText(this, "Primero agrega ROMs a la biblioteca", Toast.LENGTH_LONG).show();
+            return;
+        }
+        java.util.Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        String[] names = new String[files.length];
+        for (int i = 0; i < files.length; i++) names[i] = displayName(files[i]);
+        new AlertDialog.Builder(this)
+                .setTitle(host ? "📶 WiFi · elige tu juego (Jugador 1)"
+                        : "📶 WiFi · elige tu juego (Jugador 2)")
+                .setItems(names, (d, w) -> {
+                    Intent i = new Intent(this, WifiActivity.class);
+                    i.putExtra("host", host);
+                    i.putExtra("rom", files[w].getAbsolutePath());
+                    startActivity(i);
                 })
                 .setNegativeButton("Cancelar", null)
                 .show();
