@@ -17,6 +17,8 @@ public class Native {
     public static native byte[] getSaveRam();
     public static native void setSaveRam(byte[] data);
     public static native void unload();
+    public static native boolean setCheat(int index, boolean enabled, String code);
+    public static native void resetCheats();
 
     // IDs libretro joypad
     public static final int B = 0, SELECT = 2, START = 3, UP = 4, DOWN = 5,

@@ -114,6 +114,8 @@ static struct {
     void (*unload_game)(void);
     void* (*get_memory_data)(unsigned);
     size_t (*get_memory_size)(unsigned);
+    void (*cheat_reset)(void);
+    void (*cheat_set)(unsigned, bool, const char*);
 } R;
 
 #define MAX_W 240
@@ -225,6 +227,8 @@ Java_com_zakponeck_orangegba_Native_loadCore(JNIEnv* env, jclass clazz, jstring 
     SYM(set_controller_port_device); SYM(reset); SYM(run);
     SYM(serialize_size); SYM(serialize); SYM(unserialize);
     SYM(load_game); SYM(unload_game); SYM(get_memory_data); SYM(get_memory_size);
+    R.cheat_reset = dlsym(core_handle, "retro_cheat_reset");
+    R.cheat_set = dlsym(core_handle, "retro_cheat_set");
     R.set_environment(env_cb);
     R.set_video_refresh(video_cb);
     R.set_audio_sample(audio_cb);
@@ -357,4 +361,21 @@ Java_com_zakponeck_orangegba_Native_unload(JNIEnv* env, jclass clazz) {
     pthread_mutex_lock(&audio_lock);
     audio_head = audio_tail = 0;
     pthread_mutex_unlock(&audio_lock);
+}
+
+
+JNIEXPORT jboolean JNICALL
+Java_com_zakponeck_orangegba_Native_setCheat(JNIEnv* env, jclass clazz, jint index, jboolean enabled, jstring code) {
+    (void)clazz;
+    if (!R.cheat_set || !code) return JNI_FALSE;
+    const char* text = (*env)->GetStringUTFChars(env, code, NULL);
+    R.cheat_set((unsigned)index, enabled == JNI_TRUE, text);
+    (*env)->ReleaseStringUTFChars(env, code, text);
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_zakponeck_orangegba_Native_resetCheats(JNIEnv* env, jclass clazz) {
+    (void)env; (void)clazz;
+    if (R.cheat_reset) R.cheat_reset();
 }

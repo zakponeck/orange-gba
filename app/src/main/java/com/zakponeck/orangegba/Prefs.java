@@ -9,6 +9,8 @@ public class Prefs {
     public static final int[] TEMA_ACENTO = {0xFFFF7A00, 0xFFFF7A00, 0xFFFF7A00, 0xFF2196F3, 0xFF9C27B0, 0xFF00C853};
     public static final String[] ESTILOS_BOTON = {"Clásico naranja", "Cristal", "Neón", "Retro gris", "Burbuja", "Minimalista"};
     public static final String[] VISTAS = {"Cuadrícula carátulas", "Lista", "Cuadrícula grande"};
+    public static final String[] FILTROS = {"Ninguno", "Suave", "LCD", "CRT", "Colores vivos"};
+    public static final String[] BIBLIOTECA = {"Todos", "Favoritos", "Recientes", "Más jugados"};
 
     private final SharedPreferences sp;
     public Prefs(Context c) { sp = c.getSharedPreferences("orange", Context.MODE_PRIVATE); }
@@ -20,6 +22,25 @@ public class Prefs {
     public boolean vibracion() { return sp.getBoolean("vibracion", true); }
     public boolean sonido() { return sp.getBoolean("sonido", true); }
     public boolean filtroSuave() { return sp.getBoolean("filtro", false); }
+    public int filtroPantalla() { return clamp(sp.getInt("filtroPantalla", filtroSuave() ? 1 : 0), FILTROS.length); }
+    public int biblioteca() { return clamp(sp.getInt("biblioteca", 0), BIBLIOTECA.length); }
+    public boolean turboA() { return sp.getBoolean("turboA", false); }
+    public boolean turboB() { return sp.getBoolean("turboB", false); }
+    public boolean macros() { return sp.getBoolean("macros", true); }
+    public boolean favorito(String rom) { return sp.getBoolean("fav:" + rom, false); }
+    public long ultimo(String rom) { return sp.getLong("last:" + rom, 0); }
+    public int veces(String rom) { return sp.getInt("plays:" + rom, 0); }
+    public float posX(String id, float def) { return sp.getFloat("posx:" + id, def); }
+    public float posY(String id, float def) { return sp.getFloat("posy:" + id, def); }
+    public String texto(String k, String def) { return sp.getString(k, def); }
+    public void set(String k, long v) { sp.edit().putLong(k, v).apply(); }
+    public void set(String k, float v) { sp.edit().putFloat(k, v).apply(); }
+    public void set(String k, String v) { sp.edit().putString(k, v).apply(); }
+    public void borrarPosiciones() {
+        android.content.SharedPreferences.Editor e = sp.edit();
+        for (String k : sp.getAll().keySet()) if (k.startsWith("posx:") || k.startsWith("posy:")) e.remove(k);
+        e.apply();
+    }
     public void set(String k, int v) { sp.edit().putInt(k, v).apply(); }
     public void set(String k, boolean v) { sp.edit().putBoolean(k, v).apply(); }
     private static int clamp(int v, int n) { return Math.max(0, Math.min(n - 1, v)); }

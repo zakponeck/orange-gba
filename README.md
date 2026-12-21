@@ -41,3 +41,11 @@ El script descarga mGBA en el commit fijado, compila el núcleo para
 arm64-v8a y armeabi-v7a, compila el puente y la interfaz, y firma el APK con
 la llave del proyecto (secretos `ORANGE_KEYSTORE_BASE64` /
 `ORANGE_KEYSTORE_PASSWORD` en GitHub Actions; ver `docs/build.yml`).
+
+## Novedades 1.1
+
+- Rebobinar 5 segundos, velocidad x1/x2/x4/x8, turbo A/B y macros A+B / L+R.
+- Botones movibles con posiciones guardadas y soporte de control Bluetooth/USB.
+- Importar ROMs desde ZIP, favoritos, recientes y más jugados.
+- Filtros Ninguno/Suave/LCD/CRT/Colores vivos, trucos por juego y captura de pantalla.
+- Exportar/importar respaldo ZIP de partidas, estados y carátulas.

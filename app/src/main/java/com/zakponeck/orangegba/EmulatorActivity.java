@@ -23,6 +23,17 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Toast;
+import android.view.KeyEvent;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.provider.MediaStore;
+import android.content.ContentValues;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.widget.EditText;
+import java.io.OutputStream;
+import java.util.ArrayDeque;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -41,6 +52,12 @@ public class EmulatorActivity extends Activity {
     private Thread emuThread;
     private AudioTrack audio;
     private int frameW = 240, frameH = 160;
+    private final Object coreLock = new Object();
+    private final ArrayDeque<byte[]> rewindStates = new ArrayDeque<>();
+    private int framesSinceRewind = 0;
+    private long frameCounter = 0;
+    private ControlsView controls;
+    private View filterOverlay;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -63,7 +80,26 @@ public class EmulatorActivity extends Activity {
         slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         root.addView(screen, slp);
 
-        ControlsView controls = new ControlsView(this);
+        filterOverlay = new View(this) {
+            private final Paint linePaint = new Paint();
+            @Override protected void onDraw(Canvas canvas) {
+                int filter = prefs.filtroPantalla();
+                if (filter == 2 || filter == 3) {
+                    linePaint.setColor(filter == 2 ? 0x22000000 : 0x33000000);
+                    int step = Math.max(3, dp(filter == 2 ? 2 : 3));
+                    for (int y = 0; y < getHeight(); y += step) canvas.drawRect(0, y, getWidth(), y + 1, linePaint);
+                    if (filter == 3) {
+                        linePaint.setColor(0x16000000);
+                        for (int x = 0; x < getWidth(); x += step * 2) canvas.drawRect(x, 0, x + 1, getHeight(), linePaint);
+                    }
+                }
+            }
+        };
+        filterOverlay.setClickable(false);
+        root.addView(filterOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        applyScreenFilter();
+        controls = new ControlsView(this);
         root.addView(controls, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -71,6 +107,9 @@ public class EmulatorActivity extends Activity {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.END);
         top.setPadding(dp(8), dp(8), dp(8), 0);
+        Button rewind = smallButton("↶");
+        rewind.setOnClickListener(v -> rewindSeconds(5));
+        top.addView(rewind);
         Button menu = smallButton("☰");
         menu.setOnClickListener(v -> showMenu());
         top.addView(menu);
@@ -119,6 +158,7 @@ public class EmulatorActivity extends Activity {
                 if (read > 0) Native.setSaveRam(data);
             } catch (Exception ignored) {}
         }
+        applyCheats();
         if (prefs.sonido()) startAudio();
         running = true;
         emuThread = new Thread(this::emuLoop, "orange-emu");
@@ -153,7 +193,21 @@ public class EmulatorActivity extends Activity {
                 next = System.nanoTime();
                 continue;
             }
-            for (int i = 0; i < speed; i++) Native.runFrame();
+            synchronized (coreLock) {
+                for (int i = 0; i < speed; i++) {
+                    frameCounter++;
+                    if (controls != null) controls.applyTurbo(frameCounter);
+                    Native.runFrame();
+                    if (++framesSinceRewind >= 30) {
+                        framesSinceRewind = 0;
+                        byte[] state = Native.serialize();
+                        if (state != null) {
+                            rewindStates.addLast(state);
+                            while (rewindStates.size() > 20) rewindStates.removeFirst();
+                        }
+                    }
+                }
+            }
             int wh = Native.copyFrame(frameBuffer);
             int w = wh & 0xFFFF, h = (wh >> 16) & 0xFFFF;
             if (w > 0 && h > 0) {
@@ -191,9 +245,98 @@ public class EmulatorActivity extends Activity {
         }
     }
 
+    private void applyScreenFilter() {
+        if (screen == null) return;
+        int filter = prefs.filtroPantalla();
+        screen.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        if (filter == 4) {
+            ColorMatrix matrix = new ColorMatrix();
+            matrix.setSaturation(1.35f);
+            screen.setColorFilter(new ColorMatrixColorFilter(matrix));
+        } else screen.setColorFilter(null);
+        if (filterOverlay != null) filterOverlay.invalidate();
+    }
+
+    private void rewindSeconds(int seconds) {
+        synchronized (coreLock) {
+            int steps = Math.min(seconds * 2, rewindStates.size());
+            byte[] target = null;
+            for (int i = 0; i < steps; i++) target = rewindStates.pollLast();
+            if (target != null && Native.unserialize(target)) toast("Rebobinado " + seconds + " s");
+            else toast("Aún no hay rebobinado disponible");
+        }
+    }
+
+    private String cheatKey() { return "cheats:" + romFile.getName(); }
+
+    private void applyCheats() {
+        synchronized (coreLock) {
+            Native.resetCheats();
+            String text = prefs.texto(cheatKey(), "");
+            int index = 0;
+            for (String line : text.split("\n")) {
+                String code = line.trim();
+                if (!code.isEmpty()) Native.setCheat(index++, true, code);
+            }
+        }
+    }
+
+    private void showCheats() {
+        EditText input = new EditText(this);
+        input.setHint("Un código por línea (GameShark/Action Replay/CodeBreaker)");
+        input.setMinLines(5);
+        input.setText(prefs.texto(cheatKey(), ""));
+        new AlertDialog.Builder(this).setTitle("Trucos").setView(input)
+                .setPositiveButton("Aplicar", (d, w) -> {
+                    prefs.set(cheatKey(), input.getText().toString());
+                    applyCheats();
+                    toast("Trucos aplicados");
+                    paused = false;
+                })
+                .setNeutralButton("Quitar todos", (d, w) -> {
+                    prefs.set(cheatKey(), "");
+                    applyCheats();
+                    toast("Trucos quitados");
+                    paused = false;
+                })
+                .setNegativeButton("Cancelar", (d, w) -> paused = false)
+                .setOnCancelListener(d -> paused = false).show();
+    }
+
+    private void screenshot() {
+        Bitmap shot;
+        synchronized (coreLock) { shot = bitmap == null ? null : bitmap.copy(Bitmap.Config.ARGB_8888, false); }
+        if (shot == null) { toast("Sin imagen todavía"); paused = false; return; }
+        new Thread(() -> {
+            boolean ok = false;
+            String name = "OrangeGBA-" + System.currentTimeMillis() + ".png";
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                    values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                    values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/OrangeGBA");
+                    Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                    if (uri != null) try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        ok = shot.compress(Bitmap.CompressFormat.PNG, 100, out);
+                    }
+                } else {
+                    File dir = new File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "OrangeGBA");
+                    dir.mkdirs();
+                    try (FileOutputStream out = new FileOutputStream(new File(dir, name))) {
+                        ok = shot.compress(Bitmap.CompressFormat.PNG, 100, out);
+                    }
+                }
+            } catch (Exception ignored) {}
+            boolean done = ok;
+            runOnUiThread(() -> { toast(done ? "Captura guardada en Imágenes/OrangeGBA" : "No se pudo guardar captura"); paused = false; });
+        }).start();
+    }
+
     private void persistSave() {
         try {
-            byte[] data = Native.getSaveRam();
+            byte[] data;
+            synchronized (coreLock) { data = Native.getSaveRam(); }
             if (data != null && data.length > 0) {
                 try (FileOutputStream out = new FileOutputStream(saveFile)) {
                     out.write(data);
@@ -212,8 +355,13 @@ public class EmulatorActivity extends Activity {
         paused = true;
         String[] opts = {
                 wasPaused ? "▶ Continuar" : "⏸ Pausar",
-                speed == 1 ? "⏩ Avance rápido x2" : "▶ Velocidad normal",
+                "⏩ Velocidad: x" + speed + " (toca para cambiar)",
+                "↶ Rebobinar 5 segundos",
                 "💾 Guardar estado", "📂 Cargar estado",
+                "📸 Captura de pantalla",
+                "✨ Trucos",
+                "📺 Filtro: " + Prefs.FILTROS[prefs.filtroPantalla()],
+                controls != null && controls.editMode ? "✔ Terminar de mover botones" : "✋ Mover botones",
                 "↺ Reiniciar juego",
                 "🕹 Estilo de botones: " + Prefs.ESTILOS_BOTON[prefs.estiloBoton()],
                 "🚪 Salir (guarda partida)"};
@@ -222,11 +370,34 @@ public class EmulatorActivity extends Activity {
                 .setItems(opts, (d, w) -> {
                     switch (w) {
                         case 0: paused = !wasPaused; break;
-                        case 1: speed = speed == 1 ? 2 : 1; paused = wasPaused; break;
-                        case 2: chooseSlot(true); break;
-                        case 3: chooseSlot(false); break;
-                        case 4: Native.reset(); paused = wasPaused; break;
-                        case 5:
+                        case 1:
+                            speed = speed == 1 ? 2 : speed == 2 ? 4 : speed == 4 ? 8 : 1;
+                            toast("Velocidad x" + speed);
+                            paused = wasPaused; break;
+                        case 2: rewindSeconds(5); paused = wasPaused; break;
+                        case 3: chooseSlot(true); break;
+                        case 4: chooseSlot(false); break;
+                        case 5: screenshot(); break;
+                        case 6: showCheats(); break;
+                        case 7:
+                            new AlertDialog.Builder(this).setTitle("Filtro de pantalla")
+                                    .setSingleChoiceItems(Prefs.FILTROS, prefs.filtroPantalla(),
+                                            (dd, ww) -> {
+                                                prefs.set("filtroPantalla", ww);
+                                                prefs.set("filtro", ww == 1);
+                                                applyScreenFilter();
+                                                dd.dismiss(); paused = wasPaused;
+                                            }).show();
+                            break;
+                        case 8:
+                            if (controls != null) controls.setEditMode(!controls.editMode);
+                            toast(controls != null && controls.editMode ?
+                                    "Arrastra los botones; abre ☰ para terminar" : "Botones guardados");
+                            paused = false; break;
+                        case 9:
+                            synchronized (coreLock) { Native.reset(); }
+                            rewindStates.clear(); paused = wasPaused; break;
+                        case 10:
                             new AlertDialog.Builder(this).setTitle("Estilo de botones")
                                     .setSingleChoiceItems(Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
                                             (dd, ww) -> {
@@ -234,7 +405,7 @@ public class EmulatorActivity extends Activity {
                                                 dd.dismiss(); recreate();
                                             }).show();
                             break;
-                        case 6: finish(); break;
+                        case 11: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
@@ -249,7 +420,8 @@ public class EmulatorActivity extends Activity {
                 .setTitle(save ? "Guardar estado" : "Cargar estado")
                 .setItems(slots, (d, w) -> {
                     if (save) {
-                        byte[] data = Native.serialize();
+                        byte[] data;
+                        synchronized (coreLock) { data = Native.serialize(); }
                         if (data != null) {
                             try (FileOutputStream out = new FileOutputStream(stateFile(w + 1))) {
                                 out.write(data);
@@ -263,7 +435,9 @@ public class EmulatorActivity extends Activity {
                             try (FileInputStream in = new FileInputStream(f)) {
                                 byte[] data = new byte[(int) f.length()];
                                 int read = in.read(data);
-                                if (read > 0 && Native.unserialize(data))
+                                boolean loaded;
+                                synchronized (coreLock) { loaded = read > 0 && Native.unserialize(data); }
+                                if (loaded)
                                     toast("Estado cargado");
                                 else toast("No se pudo cargar");
                             } catch (Exception e) { toast("No se pudo cargar"); }
@@ -277,6 +451,49 @@ public class EmulatorActivity extends Activity {
 
     private void toast(String msg) {
         runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+    }
+
+    private int gamepadButton(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_DPAD_CENTER: return Native.A;
+            case KeyEvent.KEYCODE_BUTTON_B: return Native.B;
+            case KeyEvent.KEYCODE_BUTTON_X: return Native.B;
+            case KeyEvent.KEYCODE_BUTTON_Y: return Native.A;
+            case KeyEvent.KEYCODE_BUTTON_L1: return Native.L;
+            case KeyEvent.KEYCODE_BUTTON_R1: return Native.R;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return Native.SELECT;
+            case KeyEvent.KEYCODE_BUTTON_START: return Native.START;
+            case KeyEvent.KEYCODE_DPAD_UP: return Native.UP;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return Native.DOWN;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return Native.LEFT;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return Native.RIGHT;
+            default: return -1;
+        }
+    }
+
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        int id = gamepadButton(keyCode);
+        if (id >= 0) { Native.setButton(id, true); return true; }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+        int id = gamepadButton(keyCode);
+        if (id >= 0) { Native.setButton(id, false); return true; }
+        return super.onKeyUp(keyCode, event);
+    }
+
+    @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        if ((event.getSource() & android.view.InputDevice.SOURCE_JOYSTICK) != 0) {
+            float x = event.getAxisValue(MotionEvent.AXIS_X);
+            float y = event.getAxisValue(MotionEvent.AXIS_Y);
+            Native.setButton(Native.LEFT, x < -0.45f);
+            Native.setButton(Native.RIGHT, x > 0.45f);
+            Native.setButton(Native.UP, y < -0.45f);
+            Native.setButton(Native.DOWN, y > 0.45f);
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
     }
 
     @Override protected void onPause() {
@@ -301,25 +518,34 @@ public class EmulatorActivity extends Activity {
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         // botones: id, etiqueta, centroX(fracción), centroY, radio(dp base)
         private static class Btn {
-            int id; String label; float fx, fy; int r; boolean rect;
-            Btn(int id, String label, float fx, float fy, int r, boolean rect) {
-                this.id = id; this.label = label; this.fx = fx; this.fy = fy; this.r = r; this.rect = rect;
+            int mask; String label; float fx, fy; int r; boolean rect;
+            Btn(int mask, String label, float fx, float fy, int r, boolean rect) {
+                this.mask = mask; this.label = label; this.fx = fx; this.fy = fy; this.r = r; this.rect = rect;
             }
         }
+        private static int mask(int... ids) {
+            int m = 0;
+            for (int id : ids) m |= 1 << id;
+            return m;
+        }
         private final Btn[] btns = {
-                new Btn(Native.UP, "▲", 0.16f, 0.66f, 30, false),
-                new Btn(Native.DOWN, "▼", 0.16f, 0.84f, 30, false),
-                new Btn(Native.LEFT, "◀", 0.07f, 0.75f, 30, false),
-                new Btn(Native.RIGHT, "▶", 0.25f, 0.75f, 30, false),
-                new Btn(Native.B, "B", 0.78f, 0.82f, 34, false),
-                new Btn(Native.A, "A", 0.91f, 0.72f, 38, false),
-                new Btn(Native.L, "L", 0.10f, 0.08f, 30, true),
-                new Btn(Native.R, "R", 0.90f, 0.08f, 30, true),
-                new Btn(Native.SELECT, "SELECT", 0.40f, 0.95f, 26, true),
-                new Btn(Native.START, "START", 0.60f, 0.95f, 26, true),
+                new Btn(mask(Native.UP), "▲", 0.16f, 0.66f, 30, false),
+                new Btn(mask(Native.DOWN), "▼", 0.16f, 0.84f, 30, false),
+                new Btn(mask(Native.LEFT), "◀", 0.07f, 0.75f, 30, false),
+                new Btn(mask(Native.RIGHT), "▶", 0.25f, 0.75f, 30, false),
+                new Btn(mask(Native.B), "B", 0.78f, 0.82f, 34, false),
+                new Btn(mask(Native.A), "A", 0.91f, 0.72f, 38, false),
+                new Btn(mask(Native.L), "L", 0.10f, 0.08f, 30, true),
+                new Btn(mask(Native.R), "R", 0.90f, 0.08f, 30, true),
+                new Btn(mask(Native.SELECT), "SELECT", 0.40f, 0.95f, 26, true),
+                new Btn(mask(Native.START), "START", 0.60f, 0.95f, 26, true),
+                new Btn(mask(Native.A, Native.B), "A+B", 0.84f, 0.94f, 26, true),
+                new Btn(mask(Native.L, Native.R), "L+R", 0.50f, 0.08f, 26, true),
         };
         private final boolean[] pressed = new boolean[btns.length];
         private Vibrator vibrator;
+        boolean editMode = false;
+        private int dragIndex = -1;
 
         ControlsView(Context c) {
             super(c);
@@ -327,6 +553,45 @@ public class EmulatorActivity extends Activity {
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             vibrator = (Vibrator) c.getSystemService(Context.VIBRATOR_SERVICE);
+            for (Btn b : btns) {
+                b.fx = prefs.posX(b.label, b.fx);
+                b.fy = prefs.posY(b.label, b.fy);
+            }
+        }
+
+        void setEditMode(boolean enabled) {
+            editMode = enabled;
+            dragIndex = -1;
+            if (!enabled) {
+                for (Btn b : btns) {
+                    prefs.set("posx:" + b.label, b.fx);
+                    prefs.set("posy:" + b.label, b.fy);
+                }
+            }
+            invalidate();
+        }
+
+        private boolean visible(int i) {
+            return prefs.macros() || i < 10;
+        }
+
+        void applyTurbo(long frame) {
+            boolean touchA = false, touchB = false;
+            for (int i = 0; i < btns.length; i++) {
+                if (!pressed[i]) continue;
+                if ((btns[i].mask & (1 << Native.A)) != 0) touchA = true;
+                if ((btns[i].mask & (1 << Native.B)) != 0) touchB = true;
+            }
+            if (prefs.turboA() && touchA) Native.setButton(Native.A, frame % 2 == 0);
+            if (prefs.turboB() && touchB) Native.setButton(Native.B, frame % 2 == 0);
+        }
+
+        private void publishButtons() {
+            int all = 0;
+            for (int i = 0; i < btns.length; i++) if (pressed[i] && visible(i)) all |= btns[i].mask;
+            int[] ids = {Native.B, Native.SELECT, Native.START, Native.UP, Native.DOWN,
+                    Native.LEFT, Native.RIGHT, Native.A, Native.L, Native.R};
+            for (int id : ids) Native.setButton(id, (all & (1 << id)) != 0);
         }
 
         private float radius(Btn b) {
@@ -339,6 +604,7 @@ public class EmulatorActivity extends Activity {
             int alpha = (int) (255 * prefs.opacidad() / 100f);
             int accent = Prefs.TEMA_ACENTO[prefs.tema()];
             for (int i = 0; i < btns.length; i++) {
+                if (!visible(i)) continue;
                 Btn b = btns[i];
                 float cx = b.fx * getWidth(), cy = b.fy * getHeight(), r = radius(b);
                 RectF rect = new RectF(cx - r * (b.rect ? 1.5f : 1), cy - r * 0.75f,
@@ -405,12 +671,34 @@ public class EmulatorActivity extends Activity {
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
-            boolean[] now = new boolean[btns.length];
             int action = e.getActionMasked();
+            if (editMode) {
+                float x = e.getX(), y = e.getY();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    dragIndex = -1;
+                    float best = Float.MAX_VALUE;
+                    for (int i = 0; i < btns.length; i++) {
+                        if (!visible(i)) continue;
+                        float dx = x - btns[i].fx * getWidth();
+                        float dy = y - btns[i].fy * getHeight();
+                        float dist = dx * dx + dy * dy;
+                        if (dist < best) { best = dist; dragIndex = i; }
+                    }
+                } else if (action == MotionEvent.ACTION_MOVE && dragIndex >= 0) {
+                    btns[dragIndex].fx = Math.max(0.03f, Math.min(0.97f, x / Math.max(1, getWidth())));
+                    btns[dragIndex].fy = Math.max(0.03f, Math.min(0.97f, y / Math.max(1, getHeight())));
+                    invalidate();
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    dragIndex = -1;
+                }
+                return true;
+            }
+            boolean[] now = new boolean[btns.length];
             if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) {
                 for (int p = 0; p < e.getPointerCount(); p++) {
                     float x = e.getX(p), y = e.getY(p);
                     for (int i = 0; i < btns.length; i++) {
+                        if (!visible(i)) continue;
                         Btn b = btns[i];
                         float cx = b.fx * getWidth(), cy = b.fy * getHeight(), r = radius(b);
                         float dx = x - cx, dy = y - cy;
@@ -423,7 +711,6 @@ public class EmulatorActivity extends Activity {
             for (int i = 0; i < btns.length; i++) {
                 if (now[i] != pressed[i]) {
                     pressed[i] = now[i];
-                    Native.setButton(btns[i].id, now[i]);
                     changed = true;
                     if (now[i] && prefs.vibracion() && vibrator != null) {
                         vibrator.vibrate(VibrationEffect.createOneShot(15,
@@ -431,7 +718,7 @@ public class EmulatorActivity extends Activity {
                     }
                 }
             }
-            if (changed) invalidate();
+            if (changed) { publishButtons(); invalidate(); }
             return true;
         }
     }
