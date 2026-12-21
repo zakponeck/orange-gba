@@ -91,15 +91,20 @@ public class EmulatorActivity extends Activity {
             @Override protected void onDraw(Canvas canvas) {
                 drawFill(canvas, fillPaint, getWidth(), getHeight());
                 if (isVertical()) drawSpShell(canvas, fillPaint, getWidth(), getHeight());
+                else drawHorizontalShell(canvas, fillPaint, getWidth(), getHeight());
             }
         };
         fillBackground.setClickable(false);
         root.addView(fillBackground, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        String romName = romFile.getName().toLowerCase(java.util.Locale.ROOT);
+        if (romName.endsWith(".gb") || romName.endsWith(".gbc") || romName.endsWith(".sgb")) {
+            frameW = 160; frameH = 144;
+        }
         screen = new ImageView(this);
         applyScaleType();
-        bitmap = Bitmap.createBitmap(240, 160, Bitmap.Config.RGB_565);
+        bitmap = Bitmap.createBitmap(frameW, frameH, Bitmap.Config.RGB_565);
         frameBuffer = ByteBuffer.allocateDirect(240 * 160 * 2).order(ByteOrder.nativeOrder());
         int displayW = getResources().getDisplayMetrics().widthPixels;
         int displayH = getResources().getDisplayMetrics().heightPixels;
@@ -110,11 +115,19 @@ public class EmulatorActivity extends Activity {
             int gameH = gameW * 160 / 240;
             slp = new FrameLayout.LayoutParams(gameW, gameH);
             slp.topMargin = dp(54);
+        } else if (prefs.carcasaHorizontal() < Prefs.CARCASAS_HORIZONTAL.length - 1) {
+            int w = Math.max(displayW, displayH), h = Math.min(displayW, displayH);
+            RectF game = horizontalGameRect(w, h);
+            slp = new FrameLayout.LayoutParams(Math.round(game.width()), Math.round(game.height()));
+            slp.leftMargin = Math.round(game.left);
+            slp.topMargin = Math.round(game.top);
+            slp.gravity = Gravity.TOP | Gravity.LEFT;
         } else {
             slp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+            slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         }
-        slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        if (isVertical()) slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         root.addView(screen, slp);
 
         filterOverlay = new View(this) {
@@ -418,6 +431,111 @@ public class EmulatorActivity extends Activity {
         paint.setTextAlign(Paint.Align.LEFT);
     }
 
+    /**
+     * Carcasa horizontal estilo consola clásica (como el relleno de Pizza Boy):
+     * cuerpo completo, paneles laterales para los controles, bisel de pantalla,
+     * bocina, LED y marca propia. Se dibuja sobre el relleno elegido, así el
+     * fondo ambiental sigue viéndose a través de los paneles translúcidos.
+     */
+    private void drawHorizontalShell(Canvas canvas, Paint paint, int w, int h) {
+        int style = prefs.carcasaHorizontal();
+        if (style >= Prefs.CARCASAS_HORIZONTAL.length - 1) return;
+        RectF game = horizontalGameRect(w, h);
+        int bodyTop, bodyBottom, panel, accent, label;
+        switch (style) {
+            case 1: bodyTop = 0xE64B2E83; bodyBottom = 0xE61D1038; panel = 0xCC3A2166; accent = 0xFFFFC400; label = 0xFFFFFFFF; break;
+            case 2: bodyTop = 0xE60A1626; bodyBottom = 0xE602060C; panel = 0xCC0D2238; accent = 0xFF00E5FF; label = 0xFFB3E5FC; break;
+            case 3: bodyTop = 0xE6B8BABD; bodyBottom = 0xE66E7074; panel = 0xCC9A9CA0; accent = 0xFF263238; label = 0xFF263238; break;
+            case 4: bodyTop = 0xBFE3F2FD; bodyBottom = 0xBF7FB2D9; panel = 0xA6BBDEFB; accent = 0xFF0277BD; label = 0xFF01466B; break;
+            default: bodyTop = 0xE63A2412; bodyBottom = 0xE6140B05; panel = 0xCC2A1A0D; accent = 0xFFFF7A00; label = 0xFFFFCC80; break;
+        }
+        paint.setShader(new LinearGradient(0, 0, 0, h, bodyTop, bodyBottom, Shader.TileMode.CLAMP));
+        paint.setStyle(Paint.Style.FILL);
+        canvas.drawRoundRect(dp(6), dp(6), w - dp(6), h - dp(6), dp(30), dp(30), paint);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(2, dp(2)));
+        paint.setColor(accent); paint.setAlpha(190);
+        canvas.drawRoundRect(dp(6), dp(6), w - dp(6), h - dp(6), dp(30), dp(30), paint);
+        paint.setAlpha(255);
+
+        float side = horizontalSideWidth(w);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(panel);
+        canvas.drawRoundRect(dp(14), dp(16), side - dp(8), h - dp(16), dp(24), dp(24), paint);
+        canvas.drawRoundRect(w - side + dp(8), dp(16), w - dp(14), h - dp(16), dp(24), dp(24), paint);
+        // Agarre: líneas diagonales sutiles en los paneles, integradas a la carcasa.
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1, dp(2)));
+        paint.setColor(accent); paint.setAlpha(55);
+        for (int i = 0; i < 7; i++) {
+            float y = h * 0.34f + i * dp(13);
+            canvas.drawLine(dp(24), y, side - dp(28), y - dp(18), paint);
+            canvas.drawLine(w - side + dp(28), y - dp(18), w - dp(24), y, paint);
+        }
+        paint.setAlpha(255);
+
+        // Bisel de pantalla alrededor del área real del juego.
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(style == 3 ? 0xFF20242A : 0xE6050508);
+        float bezel = dp(13);
+        canvas.drawRoundRect(game.left - bezel, game.top - bezel, game.right + bezel, game.bottom + bezel,
+                dp(18), dp(18), paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(2, dp(2)));
+        paint.setColor(accent); paint.setAlpha(220);
+        canvas.drawRoundRect(game.left - bezel, game.top - bezel, game.right + bezel, game.bottom + bezel,
+                dp(18), dp(18), paint);
+        paint.setAlpha(255);
+
+        // LED de encendido y tornillos de carcasa.
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xFF00E676);
+        canvas.drawCircle(side - dp(28), dp(34), Math.max(3, dp(4)), paint);
+        paint.setColor(0x66FFFFFF);
+        float[][] screws = {{dp(24), dp(28)}, {w - dp(24), dp(28)}, {dp(24), h - dp(28)}, {w - dp(24), h - dp(28)}};
+        for (float[] screw : screws) canvas.drawCircle(screw[0], screw[1], Math.max(2, dp(3)), paint);
+
+        // Bocina: ranuras en la parte baja de ambos paneles.
+        paint.setColor(label); paint.setAlpha(120);
+        for (int i = 0; i < 4; i++) {
+            float y = h - dp(58) + i * dp(9);
+            canvas.drawRoundRect(dp(34), y, dp(34) + dp(42), y + dp(3), dp(2), dp(2), paint);
+            canvas.drawRoundRect(w - dp(76), y, w - dp(34), y + dp(3), dp(2), dp(2), paint);
+        }
+        paint.setAlpha(255);
+
+        // Marca propia arriba y abajo del bisel, sin marcas de Nintendo.
+        paint.setColor(label);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        paint.setTextSize(dp(13));
+        canvas.drawText("ORANGE", w / 2f, Math.max(dp(20), game.top - dp(20)), paint);
+        paint.setTextSize(dp(11));
+        canvas.drawText("PORTABLE COLOR", w / 2f, Math.min(h - dp(10), game.bottom + dp(28)), paint);
+        paint.setTextAlign(Paint.Align.LEFT);
+    }
+
+    private float horizontalSideWidth(int w) {
+        return Math.max(dp(92), Math.min(dp(210), w * 0.20f));
+    }
+
+    private RectF horizontalGameRect(int w, int h) {
+        float side = horizontalSideWidth(w);
+        float availW = Math.max(dp(120), w - side * 2);
+        float availH = Math.max(dp(100), h - dp(58));
+        float dw, dh;
+        if (prefs.escalaPantalla() != 0 || frameW <= 0 || frameH <= 0) {
+            dw = availW; dh = availH;
+        } else {
+            float scale = Math.min(availW / frameW, availH / frameH);
+            dw = frameW * scale; dh = frameH * scale;
+        }
+        float left = (w - dw) / 2f;
+        float top = Math.max(dp(26), (h - dh) / 2f);
+        return new RectF(left, top, left + dw, top + dh);
+    }
+
     /** Borde fino alrededor del área real del juego, sin adornos flotantes. */
     private void drawFrame(Canvas canvas, Paint paint, int w, int h) {
         int marco = prefs.marco();
@@ -442,6 +560,7 @@ public class EmulatorActivity extends Activity {
             int gameH = gameW * 160 / 240;
             return new RectF((w - gameW) / 2f, dp(54), (w + gameW) / 2f, dp(54) + gameH);
         }
+        if (prefs.carcasaHorizontal() < Prefs.CARCASAS_HORIZONTAL.length - 1) return horizontalGameRect(w, h);
         if (prefs.escalaPantalla() != 0 || frameW <= 0 || frameH <= 0) return new RectF(0, 0, w, h);
         float scale = Math.min(w / (float) frameW, h / (float) frameH);
         float dw = frameW * scale, dh = frameH * scale;
@@ -626,6 +745,7 @@ public class EmulatorActivity extends Activity {
                 "🔘 Tamaño de botones: " + Prefs.TAMANOS_BOTONES[prefs.tamanoPreset()],
                 "📐 Pantalla: " + Prefs.ESCALA_PANTALLA[prefs.escalaPantalla()],
                 "🖼 Relleno: " + Prefs.MARCOS[prefs.marco()],
+                "🎮 Carcasa horizontal: " + Prefs.CARCASAS_HORIZONTAL[prefs.carcasaHorizontal()],
                 "🔄 Orientación: " + Prefs.ORIENTACIONES[prefs.orientacion()],
                 "🚪 Salir (guarda partida)"};
         new AlertDialog.Builder(this)
@@ -685,11 +805,16 @@ public class EmulatorActivity extends Activity {
                                             (dd, ww) -> { prefs.set("marco", ww); if (fillBackground != null) fillBackground.invalidate(); filterOverlay.invalidate(); dd.dismiss(); paused = wasPaused; }).show();
                             break;
                         case 15:
+                            new AlertDialog.Builder(this).setTitle("Carcasa horizontal")
+                                    .setSingleChoiceItems(Prefs.CARCASAS_HORIZONTAL, prefs.carcasaHorizontal(),
+                                            (dd, ww) -> { prefs.set("carcasaHorizontal", ww); dd.dismiss(); recreate(); }).show();
+                            break;
+                        case 16:
                             new AlertDialog.Builder(this).setTitle("Orientación del juego")
                                     .setSingleChoiceItems(Prefs.ORIENTACIONES, prefs.orientacion(),
                                             (dd, ww) -> { prefs.set("orientacion", ww); dd.dismiss(); recreate(); }).show();
                             break;
-                        case 16: finish(); break;
+                        case 17: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)

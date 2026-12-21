@@ -117,3 +117,16 @@ modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
 - El modo un jugador sigue usando el núcleo libretro sin cambios; el
   multijugador usa una segunda librería con mGBA nativo estático. Crédito del
   núcleo: mGBA de Jeffrey Pfau (endrift) y colaboradores, MPL-2.0.
+
+
+## Novedades 1.7
+
+- **Carcasa horizontal personalizable**, como la vertical tipo SP pero para
+  jugar acostado: cuerpo completo estilo consola clásica con paneles
+  laterales para los controles, bisel de pantalla, agarre, bocina, LED y
+  marca propia. Estilos: Consola Orange, Clásica morada, Neón oscuro,
+  Retro gris, Cristal azul o Sin carcasa, elegibles en ☰ durante el juego
+  y en Personalizar.
+- La carcasa se combina con el relleno estilo Pizza Boy (ambiental del
+  juego, consola clásica, neón, retro, degradados o arcoíris suave) y con
+  los controles movibles, tamaños Chico/Mediano/Grande y estilos de botones.

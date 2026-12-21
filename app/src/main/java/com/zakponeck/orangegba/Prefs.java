@@ -17,6 +17,7 @@ public class Prefs {
     public static final String[] ESCALA_PANTALLA = {"Original (con bandas)", "Estirar a pantalla completa", "Recortar y llenar"};
     public static final String[] RENDIMIENTO = {"Equilibrado", "Rendimiento", "Ahorro batería"};
     public static final String[] ORIENTACIONES = {"Horizontal", "Vertical (GBA SP)", "Automática (sensor)"};
+    public static final String[] CARCASAS_HORIZONTAL = {"Consola Orange", "Clásica morada", "Neón oscuro", "Retro gris", "Cristal azul", "Sin carcasa"};
 
     private final SharedPreferences sp;
     public Prefs(Context c) { sp = c.getSharedPreferences("orange", Context.MODE_PRIVATE); }
@@ -39,6 +40,7 @@ public class Prefs {
     public boolean macros() { return sp.getBoolean("macros", true); }
     public int marco() { return clamp(sp.getInt("marco", 1), MARCOS.length); }
     public int orientacion() { return clamp(sp.getInt("orientacion", 0), ORIENTACIONES.length); }
+    public int carcasaHorizontal() { return clamp(sp.getInt("carcasaHorizontal", 0), CARCASAS_HORIZONTAL.length); }
     public int rendimiento() { return clamp(sp.getInt("rendimiento", 0), RENDIMIENTO.length); }
     public boolean perfilPorJuego() { return sp.getBoolean("perfilPorJuego", false); }
     public String coleccion(String rom) { return sp.getString("col:" + rom, ""); }
