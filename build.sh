@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Orange GBA — compila núcleo mGBA (libretro, MPL-2.0) + puente propio + APK firmado.
+# Requiere: JDK 17 (JAVA_HOME), Android NDK (ANDROID_NDK_HOME), SDK platform 35 y build-tools 35 (ANDROID_HOME).
+set -euo pipefail
+cd "$(dirname "$0")"
+ROOT="$PWD"
+MGBA_COMMIT="0756cfb071bf1031b60777cfa02efa360a015c32"
+WORK="${WORK:-$ROOT/.build}"
+mkdir -p "$WORK"
+export PATH="$JAVA_HOME/bin:$PATH"
+
+# 1) Núcleo mGBA fijado por commit (licencia MPL-2.0, ver docs/LICENCIAS.md)
+if [ ! -d "$WORK/mgba/.git" ]; then
+  git clone https://github.com/libretro/mgba.git "$WORK/mgba"
+fi
+git -C "$WORK/mgba" fetch --depth 1 origin "$MGBA_COMMIT" || true
+git -C "$WORK/mgba" checkout -q "$MGBA_COMMIT"
+
+for ABI in arm64-v8a armeabi-v7a; do
+  echo "=== Núcleo mGBA $ABI ==="
+  cmake -S "$WORK/mgba" -B "$WORK/mgba-build-$ABI" \
+    -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_LIBRETRO=ON -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_PYTHON=OFF \
+    -DBUILD_TEST=OFF -DBUILD_SUITE=OFF -DBUILD_EXAMPLE=OFF \
+    -DUSE_FFMPEG=OFF -DUSE_SQLITE3=OFF -DUSE_ZLIB=OFF -DUSE_PNG=OFF \
+    -DUSE_ELF=OFF -DUSE_GDB_STUB=OFF -DUSE_DEBUGGERS=OFF \
+    -DENABLE_SCRIPTING=OFF -DM_CORE_GB=ON -DM_CORE_GBA=ON
+  cmake --build "$WORK/mgba-build-$ABI" -j"$(nproc)" --target mgba_libretro
+  mkdir -p "$WORK/apk/lib/$ABI"
+  cp "$WORK/mgba-build-$ABI/mgba_libretro.so" "$WORK/apk/lib/$ABI/libmgba.so"
+
+  echo "=== Puente Orange $ABI ==="
+  case "$ABI" in
+    arm64-v8a)   TRIPLE=aarch64-linux-android26 ;;
+    armeabi-v7a) TRIPLE=armv7a-linux-androideabi26 ;;
+  esac
+  "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" \
+    --target="$TRIPLE" -O2 -fPIC -shared \
+    -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+    app/src/main/cpp/orange_bridge.c \
+    -o "$WORK/apk/lib/$ABI/liborange.so" -ldl -llog
+done
+
+# 2) Recursos + manifiesto
+BT="$ANDROID_HOME/build-tools/35.0.0"
+PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar"
+"$BT/aapt2" compile --dir app/src/main/res -o "$WORK/res.zip"
+"$BT/aapt2" link -o "$WORK/unsigned.apk" -I "$PLATFORM" \
+  --manifest app/src/main/AndroidManifest.xml -A app/src/main/assets "$WORK/res.zip" \
+  --java "$WORK/gen" --min-sdk-version 26 --target-sdk-version 35
+
+# 3) Java -> dex
+mkdir -p "$WORK/classes"
+find app/src/main/java "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
+javac -encoding UTF-8 -source 17 -target 17 -cp "$PLATFORM" -d "$WORK/classes" @"$WORK/sources.txt"
+"$BT/d8" --lib "$PLATFORM" --min-api 26 --output "$WORK" $(find "$WORK/classes" -name '*.class')
+
+# 4) Empaquetar, alinear y firmar
+cp "$WORK/unsigned.apk" "$WORK/orange.apk"
+cd "$WORK"
+zip -q orange.apk classes.dex
+zip -q -r orange.apk apk/lib
+# Mover lib/ a la raíz del APK
+python3 - <<'PY'
+import zipfile, shutil
+src = zipfile.ZipFile('orange.apk')
+out = zipfile.ZipFile('orange2.apk', 'w', zipfile.ZIP_DEFLATED)
+for item in src.infolist():
+    data = src.read(item.filename)
+    name = item.filename
+    if name.startswith('apk/lib/'):
+        name = name[len('apk/'):]
+    # Librerías sin comprimir para carga directa
+    compress = zipfile.ZIP_STORED if name.endswith('.so') else zipfile.ZIP_DEFLATED
+    out.writestr(zipfile.ZipInfo(name), data, compress_type=compress)
+out.close(); src.close()
+shutil.move('orange2.apk', 'orange.apk')
+PY
+cd "$ROOT"
+"$BT/zipalign" -f -p 4 "$WORK/orange.apk" "$WORK/orange-aligned.apk"
+KEYSTORE="${ORANGE_KEYSTORE:-$HOME/workspace/orange-gba-signing/orange-gba.p12}"
+if [ -n "${ORANGE_KEYSTORE_PASSWORD:-}" ]; then
+  PASS="$ORANGE_KEYSTORE_PASSWORD"
+else
+  PASS="$(cat "$HOME/workspace/orange-gba-signing/password.txt")"
+fi
+VERSION="$(grep -o 'android:versionName="[^"]*"' app/src/main/AndroidManifest.xml | cut -d'"' -f2)"
+OUT="$ROOT/Orange-GBA-v$VERSION.apk"
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-type PKCS12 \
+  --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
+  --out "$OUT" "$WORK/orange-aligned.apk"
+"$BT/apksigner" verify --print-certs "$OUT" | grep -E "DN:|SHA-256" || true
+ls -lh "$OUT"
+echo "APK listo: $OUT"

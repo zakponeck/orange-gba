@@ -1,1 +1,43 @@
-# Orange GBA
+# 🍊 Orange GBA
+
+Emulador de Game Boy Advance / Game Boy / Game Boy Color para Android, creado por
+**Brandon Alberto Mendoza Morales (zakponeck)**.
+
+Interfaz propia con personalización:
+
+- **Biblioteca con carátulas**: cuadrícula, cuadrícula grande o lista. Portada
+  generada automática por juego y **carátula propia** desde tus imágenes
+  (mantén presionado un juego → Cambiar carátula).
+- **Estilos de botones únicos**: Clásico naranja, Cristal, Neón, Retro gris,
+  Burbuja y Minimalista, con opacidad y tamaño ajustables y vibración.
+- **Temas**: Naranja, Oscuro, AMOLED, Azul, Morado y Verde.
+- Guardado de partida (.sav) automático, 3 ranuras de estados, avance rápido
+  x2, pausa, reinicio, sonido estéreo y controles multi-touch.
+
+## Núcleo de emulación
+
+El núcleo es **mGBA** (proyecto de Jeffrey Pfau / endrift), usado como núcleo
+libretro fijado en el commit `0756cfb071bf1031b60777cfa02efa360a015c32` de
+https://github.com/libretro/mgba, bajo licencia **Mozilla Public License 2.0**.
+El código fuente del núcleo está disponible en ese repositorio; ver
+`docs/LICENCIAS.md`. La interfaz y el puente libretro de Orange GBA son código
+propio.
+
+Orange GBA **no incluye juegos**. Agrega tus propios archivos `.gba`, `.gb` o
+`.gbc` desde el botón «Agregar ROMs».
+
+## Compilar
+
+Requiere JDK 17, Android NDK y SDK (platform 35 + build-tools 35):
+
+```bash
+export JAVA_HOME=/ruta/al/jdk17
+export ANDROID_NDK_HOME=/ruta/al/ndk
+export ANDROID_HOME=/ruta/al/sdk
+./build.sh
+```
+
+El script descarga mGBA en el commit fijado, compila el núcleo para
+arm64-v8a y armeabi-v7a, compila el puente y la interfaz, y firma el APK con
+la llave del proyecto (secretos `ORANGE_KEYSTORE_BASE64` /
+`ORANGE_KEYSTORE_PASSWORD` en GitHub Actions; ver `docs/build.yml`).
