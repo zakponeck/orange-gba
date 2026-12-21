@@ -776,8 +776,11 @@ public class MainActivity extends Activity {
         addToggle(box, "Turbo botón A", prefs.turboA(), v -> prefs.set("turboA", v));
         addToggle(box, "Turbo botón B", prefs.turboB(), v -> prefs.set("turboB", v));
         addToggle(box, "Botones macro A+B y L+R", prefs.macros(), v -> prefs.set("macros", v));
-        addSettingButton(box, "🍊 Marco personalizado: " + Prefs.MARCOS[prefs.marco()], v ->
-                choose("Marco personalizado", Prefs.MARCOS, prefs.marco(), i -> prefs.set("marco", i)));
+        addSettingButton(box, "🔄 Orientación: " + Prefs.ORIENTACIONES[prefs.orientacion()], v ->
+                choose("Orientación del juego", Prefs.ORIENTACIONES, prefs.orientacion(),
+                        i -> prefs.set("orientacion", i)));
+        addSettingButton(box, "🖼 Relleno de pantalla: " + Prefs.MARCOS[prefs.marco()], v ->
+                choose("Relleno de pantalla (estilo consola)", Prefs.MARCOS, prefs.marco(), i -> prefs.set("marco", i)));
         addSettingButton(box, "⚡ Rendimiento: " + Prefs.RENDIMIENTO[prefs.rendimiento()], v ->
                 choose("Rendimiento", Prefs.RENDIMIENTO, prefs.rendimiento(), i -> prefs.set("rendimiento", i)));
         addToggle(box, "Perfil de controles por juego", prefs.perfilPorJuego(), v -> prefs.set("perfilPorJuego", v));

@@ -11,11 +11,12 @@ public class Prefs {
     public static final String[] VISTAS = {"Cuadrícula carátulas", "Lista", "Cuadrícula grande"};
     public static final String[] FILTROS = {"Ninguno", "Suave", "LCD", "CRT", "Colores vivos"};
     public static final String[] BIBLIOTECA = {"Todos", "Favoritos", "Recientes", "Más jugados"};
-    public static final String[] MARCOS = {"Sin marco", "Naranjas alrededor", "Consola", "Neón", "Retro", "Hojas verdes", "Burbujas", "Arcoíris"};
+    public static final String[] MARCOS = {"Sin relleno", "Ambiental del juego", "Consola clásica", "Neón oscuro", "Retro gris", "Degradado naranja", "Degradado azul", "Arcoíris suave"};
     public static final String[] TAMANOS_BOTONES = {"Chico", "Mediano", "Grande"};
     public static final int[] TAMANO_BOTONES_VALOR = {80, 100, 125};
     public static final String[] ESCALA_PANTALLA = {"Original (con bandas)", "Estirar a pantalla completa", "Recortar y llenar"};
     public static final String[] RENDIMIENTO = {"Equilibrado", "Rendimiento", "Ahorro batería"};
+    public static final String[] ORIENTACIONES = {"Horizontal", "Vertical (GBA SP)", "Automática (sensor)"};
 
     private final SharedPreferences sp;
     public Prefs(Context c) { sp = c.getSharedPreferences("orange", Context.MODE_PRIVATE); }
@@ -37,6 +38,7 @@ public class Prefs {
     public boolean turboB() { return sp.getBoolean("turboB", false); }
     public boolean macros() { return sp.getBoolean("macros", true); }
     public int marco() { return clamp(sp.getInt("marco", 1), MARCOS.length); }
+    public int orientacion() { return clamp(sp.getInt("orientacion", 0), ORIENTACIONES.length); }
     public int rendimiento() { return clamp(sp.getInt("rendimiento", 0), RENDIMIENTO.length); }
     public boolean perfilPorJuego() { return sp.getBoolean("perfilPorJuego", false); }
     public String coleccion(String rom) { return sp.getString("col:" + rom, ""); }

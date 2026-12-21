@@ -3,11 +3,16 @@ package com.zakponeck.orangegba;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.LinearGradient;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
@@ -58,6 +63,8 @@ public class EmulatorActivity extends Activity {
     private long frameCounter = 0;
     private ControlsView controls;
     private View filterOverlay;
+    private View fillBackground;
+    private int uiFrameCount = 0;
     private volatile boolean uiPending = false;
     private long sessionStartMs = System.currentTimeMillis();
     private volatile boolean recording = false;
@@ -68,6 +75,9 @@ public class EmulatorActivity extends Activity {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = new Prefs(this);
+        setRequestedOrientation(prefs.orientacion() == 1 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : prefs.orientacion() == 2 ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         String path = getIntent().getStringExtra("rom");
         romFile = new File(path);
         File saveDir = new File(getFilesDir(), "saves"); saveDir.mkdirs();
@@ -76,12 +86,34 @@ public class EmulatorActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Prefs.TEMA_FONDO[prefs.tema()]);
 
+        fillBackground = new View(this) {
+            private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            @Override protected void onDraw(Canvas canvas) {
+                drawFill(canvas, fillPaint, getWidth(), getHeight());
+                if (isVertical()) drawSpShell(canvas, fillPaint, getWidth(), getHeight());
+            }
+        };
+        fillBackground.setClickable(false);
+        root.addView(fillBackground, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
         screen = new ImageView(this);
         applyScaleType();
         bitmap = Bitmap.createBitmap(240, 160, Bitmap.Config.RGB_565);
         frameBuffer = ByteBuffer.allocateDirect(240 * 160 * 2).order(ByteOrder.nativeOrder());
-        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+        int displayW = getResources().getDisplayMetrics().widthPixels;
+        int displayH = getResources().getDisplayMetrics().heightPixels;
+        FrameLayout.LayoutParams slp;
+        if (isVertical()) {
+            // Vertical tipo GBA SP: pantalla arriba, controles abajo.
+            int gameW = Math.min(displayW, displayH) - dp(36);
+            int gameH = gameW * 160 / 240;
+            slp = new FrameLayout.LayoutParams(gameW, gameH);
+            slp.topMargin = dp(54);
+        } else {
+            slp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+        }
         slp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         root.addView(screen, slp);
 
@@ -130,6 +162,12 @@ public class EmulatorActivity extends Activity {
     }
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+    private boolean isVertical() {
+        return prefs.orientacion() == 1
+                || (prefs.orientacion() == 2
+                && getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT);
+    }
 
     private Button smallButton(String text) {
         Button b = new Button(this);
@@ -235,6 +273,9 @@ public class EmulatorActivity extends Activity {
                     runOnUiThread(() -> {
                         uiPending = false;
                         screen.setImageBitmap(toShow);
+                        if (prefs.marco() == 1 && fillBackground != null && (++uiFrameCount % 30 == 0)) {
+                            fillBackground.invalidate();
+                        }
                     });
                 }
             }
@@ -267,76 +308,144 @@ public class EmulatorActivity extends Activity {
                 e == 2 ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
     }
 
-    /** Marco personalizado dibujado alrededor de la pantalla (sin borde naranja simple). */
+    /**
+     * Relleno estilo consola (como Pizza Boy): el espacio que sobra alrededor
+     * del juego se llena con un fondo completo, no con dibujos flotantes.
+     * El estilo ambiental usa la propia imagen del juego ampliada y oscurecida.
+     */
+    private void drawFill(Canvas canvas, Paint paint, int w, int h) {
+        int marco = prefs.marco();
+        paint.setStyle(Paint.Style.FILL);
+        paint.setShader(null);
+        if (marco == 0) {
+            canvas.drawColor(Prefs.TEMA_FONDO[prefs.tema()]);
+            return;
+        }
+        if (marco == 1 && bitmap != null && !bitmap.isRecycled()) {
+            // Ambiental: misma escena del juego, recortada a pantalla completa,
+            // suavizada por la ampliación y oscurecida para que el juego resalte.
+            float scale = Math.max(w / (float) frameW, h / (float) frameH) * 1.12f;
+            float dw = frameW * scale, dh = frameH * scale;
+            RectF dst = new RectF((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f);
+            paint.setAlpha(255);
+            canvas.drawBitmap(bitmap, null, dst, paint);
+            canvas.drawColor(0xA6000000);
+            paint.setShader(new RadialGradient(w / 2f, h / 2f, Math.max(w, h) * 0.72f,
+                    0x00000000, 0xCC000000, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, w, h, paint);
+            paint.setShader(null);
+            return;
+        }
+        int top, bottom, accent;
+        switch (marco) {
+            case 2: top = 0xFF3A3F4A; bottom = 0xFF14171D; accent = 0xFFFF7A00; break; // Consola clásica
+            case 3: top = 0xFF06121F; bottom = 0xFF02060C; accent = 0xFF00E5FF; break; // Neón oscuro
+            case 4: top = 0xFF8A8D91; bottom = 0xFF55585C; accent = 0xFF2E2E2E; break; // Retro gris
+            case 5: top = 0xFF7A2E00; bottom = 0xFF1A0D04; accent = 0xFFFFA726; break; // Degradado naranja
+            case 6: top = 0xFF0D2B52; bottom = 0xFF04101F; accent = 0xFF42A5F5; break; // Degradado azul
+            case 7: top = 0xFF2A1745; bottom = 0xFF0B1026; accent = 0xFFCE93D8; break; // Arcoíris suave
+            default: top = 0xFF241407; bottom = 0xFF0D0703; accent = 0xFFFF7A00; break;
+        }
+        paint.setShader(new LinearGradient(0, 0, 0, h, top, bottom, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w, h, paint);
+        paint.setShader(null);
+        if (marco == 7) {
+            int[] cols = {0x33FF3B30, 0x33FF9500, 0x33FFCC00, 0x3334C759, 0x330A84FF, 0x33BF5AF2};
+            float band = h / (float) cols.length;
+            for (int i = 0; i < cols.length; i++) {
+                paint.setColor(cols[i]);
+                canvas.drawRect(0, i * band, w, (i + 1) * band, paint);
+            }
+        }
+        // Textura sutil de puntos, como carcasa de consola; nada flotante.
+        paint.setColor(0x14FFFFFF);
+        int step = Math.max(dp(18), 12);
+        float r = Math.max(1.2f, dp(1));
+        for (int y = step / 2; y < h; y += step) {
+            for (int x = step / 2; x < w; x += step) canvas.drawCircle(x, y, r, paint);
+        }
+        // Viñeta para dar profundidad al relleno.
+        paint.setShader(new RadialGradient(w / 2f, h / 2f, Math.max(w, h) * 0.75f,
+                0x00000000, 0x99000000, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, w, h, paint);
+        paint.setShader(null);
+        // Línea de acento superior/inferior, integrada al fondo.
+        paint.setColor(accent);
+        paint.setAlpha(170);
+        canvas.drawRect(0, 0, w, Math.max(2, dp(2)), paint);
+        canvas.drawRect(0, h - Math.max(2, dp(2)), w, h, paint);
+        paint.setAlpha(255);
+    }
+
+    /** Carcasa tipo GBA SP para el modo vertical: tapa, bisagra y cuerpo. */
+    private void drawSpShell(Canvas canvas, Paint paint, int w, int h) {
+        RectF game = gameRect(w, h);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.FILL);
+        // Tapa superior alrededor de la pantalla
+        paint.setColor(0xE61B1B20);
+        canvas.drawRoundRect(dp(10), dp(38), w - dp(10), game.bottom + dp(22), dp(24), dp(24), paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(2, dp(2)));
+        paint.setColor(0xCCFF7A00);
+        canvas.drawRoundRect(dp(10), dp(38), w - dp(10), game.bottom + dp(22), dp(24), dp(24), paint);
+        // Bisagra
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xFF2C2C34);
+        float hingeY = game.bottom + dp(30);
+        canvas.drawRoundRect(dp(28), hingeY, w - dp(28), hingeY + dp(18), dp(9), dp(9), paint);
+        paint.setColor(0xFFFF7A00);
+        canvas.drawCircle(w / 2f, hingeY + dp(9), Math.max(3, dp(4)), paint);
+        // Cuerpo inferior donde viven los controles
+        paint.setShader(new LinearGradient(0, hingeY, 0, h, 0xE62A2A32, 0xE6121218, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(dp(10), hingeY + dp(24), w - dp(10), h - dp(12), dp(28), dp(28), paint);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(0x66FF7A00);
+        canvas.drawRoundRect(dp(10), hingeY + dp(24), w - dp(10), h - dp(12), dp(28), dp(28), paint);
+        // Bocina: puntitos en esquina inferior, como la SP
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0x55FFFFFF);
+        for (int row = 0; row < 4; row++)
+            for (int col = 0; col < 4; col++)
+                canvas.drawCircle(w - dp(58) + col * dp(10), h - dp(58) + row * dp(10), Math.max(1.5f, dp(2)), paint);
+        // Nombre propio, sin marca de Nintendo
+        paint.setColor(0xCCFFFFFF);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        paint.setTextSize(dp(15));
+        canvas.drawText("ORANGE SP", w / 2f, hingeY + dp(52), paint);
+        paint.setTextAlign(Paint.Align.LEFT);
+    }
+
+    /** Borde fino alrededor del área real del juego, sin adornos flotantes. */
     private void drawFrame(Canvas canvas, Paint paint, int w, int h) {
         int marco = prefs.marco();
         if (marco <= 0) return;
+        RectF game = gameRect(w, h);
+        paint.setShader(null);
         paint.setStyle(Paint.Style.STROKE);
-        if (marco == 1) { // Naranjas alrededor: fruta con hoja en todo el perímetro
-            paint.setStrokeWidth(dp(5)); paint.setColor(0xFF5D2E00);
-            canvas.drawRoundRect(dp(3), dp(3), w - dp(3), h - dp(3), dp(18), dp(18), paint);
-            paint.setStyle(Paint.Style.FILL);
-            int step = dp(54), r = dp(13);
-            for (int x = step / 2; x < w; x += step) { drawOrange(canvas, paint, x, r + dp(2), r); drawOrange(canvas, paint, x, h - r - dp(2), r); }
-            for (int y = step; y < h - step / 2; y += step) { drawOrange(canvas, paint, r + dp(2), y, r); drawOrange(canvas, paint, w - r - dp(2), y, r); }
-        } else if (marco == 5) { // Hojas verdes
-            paint.setStrokeWidth(dp(6)); paint.setColor(0xFF1B5E20);
-            canvas.drawRoundRect(dp(3), dp(3), w - dp(3), h - dp(3), dp(18), dp(18), paint);
-            paint.setStyle(Paint.Style.FILL);
-            int step = dp(48);
-            for (int x = step / 2; x < w; x += step) { drawLeaf(canvas, paint, x, dp(14), dp(13), 0); drawLeaf(canvas, paint, x, h - dp(14), dp(13), 180); }
-            for (int y = step; y < h - step / 2; y += step) { drawLeaf(canvas, paint, dp(14), y, dp(13), 90); drawLeaf(canvas, paint, w - dp(14), y, dp(13), 270); }
-        } else if (marco == 6) { // Burbujas
-            paint.setStyle(Paint.Style.FILL);
-            int step = dp(46);
-            for (int x = step / 2; x < w; x += step) { drawBubble(canvas, paint, x, dp(15)); drawBubble(canvas, paint, x, h - dp(15)); }
-            for (int y = step; y < h - step / 2; y += step) { drawBubble(canvas, paint, dp(15), y); drawBubble(canvas, paint, w - dp(15), y); }
-        } else if (marco == 7) { // Arcoíris
-            int[] cols = {0xFFFF3B30, 0xFFFF9500, 0xFFFFCC00, 0xFF34C759, 0xFF0A84FF, 0xFFBF5AF2};
-            for (int i = 0; i < cols.length; i++) {
-                paint.setStrokeWidth(dp(3)); paint.setColor(cols[i]);
-                float inset = dp(2 + i * 3);
-                canvas.drawRoundRect(inset, inset, w - inset, h - inset, dp(16), dp(16), paint);
-            }
-        } else { // Consola / Neón / Retro
-            int[] cols = {0, 0, 0xFF9E9E9E, 0xFF00E5FF, 0xFF795548};
-            paint.setStrokeWidth(dp(marco == 2 ? 18 : 8));
-            paint.setColor(cols[Math.min(marco, 4)]);
-            float inset = paint.getStrokeWidth() / 2f;
-            canvas.drawRoundRect(inset, inset, w - inset, h - inset, dp(14), dp(14), paint);
-        }
+        paint.setStrokeWidth(Math.max(2, dp(2)));
+        paint.setColor(marco == 3 ? 0xCC00E5FF : marco == 4 ? 0xCC212121 : 0xCCFF7A00);
+        canvas.drawRoundRect(game.left, game.top, game.right, game.bottom, dp(10), dp(10), paint);
+        paint.setStrokeWidth(Math.max(1, dp(1)));
+        paint.setColor(0x66000000);
+        float inset = dp(3);
+        canvas.drawRoundRect(game.left - inset, game.top - inset, game.right + inset, game.bottom + inset,
+                dp(13), dp(13), paint);
         paint.setStyle(Paint.Style.FILL);
     }
 
-    private void drawOrange(Canvas canvas, Paint paint, float cx, float cy, float r) {
-        paint.setColor(0xFFFF7A00); canvas.drawCircle(cx, cy, r, paint);
-        paint.setColor(0xFFFFA726); canvas.drawCircle(cx - r * 0.3f, cy - r * 0.3f, r * 0.45f, paint);
-        paint.setColor(0xFF2E7D32);
-        android.graphics.Path leaf = new android.graphics.Path();
-        leaf.moveTo(cx, cy - r); leaf.quadTo(cx + r * 0.9f, cy - r * 1.5f, cx + r * 1.15f, cy - r * 0.55f);
-        leaf.quadTo(cx + r * 0.45f, cy - r * 0.75f, cx, cy - r); leaf.close();
-        canvas.drawPath(leaf, paint);
-        paint.setColor(0xFF5D2E00); canvas.drawCircle(cx, cy - r * 0.92f, Math.max(2, r * 0.12f), paint);
-    }
-
-    private void drawLeaf(Canvas canvas, Paint paint, float cx, float cy, float r, float angle) {
-        canvas.save(); canvas.rotate(angle, cx, cy);
-        paint.setColor(0xFF2E7D32);
-        android.graphics.Path leaf = new android.graphics.Path();
-        leaf.moveTo(cx - r, cy); leaf.quadTo(cx, cy - r, cx + r, cy); leaf.quadTo(cx, cy + r, cx - r, cy); leaf.close();
-        canvas.drawPath(leaf, paint);
-        paint.setColor(0xFFA5D6A7); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(Math.max(1.5f, r * 0.12f));
-        canvas.drawLine(cx - r * 0.8f, cy, cx + r * 0.8f, cy, paint);
-        paint.setStyle(Paint.Style.FILL); canvas.restore();
-    }
-
-    private void drawBubble(Canvas canvas, Paint paint, float cx, float cy) {
-        float r = dp(11);
-        paint.setColor(0x5533B5E5); canvas.drawCircle(cx, cy, r, paint);
-        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(2)); paint.setColor(0xCCB3E5FC);
-        canvas.drawCircle(cx, cy, r, paint);
-        paint.setStyle(Paint.Style.FILL); paint.setColor(0xDDFFFFFF);
-        canvas.drawCircle(cx - r * 0.35f, cy - r * 0.35f, r * 0.22f, paint);
+    private RectF gameRect(int w, int h) {
+        if (isVertical()) {
+            int gameW = Math.min(w, h) - dp(36);
+            int gameH = gameW * 160 / 240;
+            return new RectF((w - gameW) / 2f, dp(54), (w + gameW) / 2f, dp(54) + gameH);
+        }
+        if (prefs.escalaPantalla() != 0 || frameW <= 0 || frameH <= 0) return new RectF(0, 0, w, h);
+        float scale = Math.min(w / (float) frameW, h / (float) frameH);
+        float dw = frameW * scale, dh = frameH * scale;
+        return new RectF((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f);
     }
 
     private void applyScreenFilter() {
@@ -516,7 +625,8 @@ public class EmulatorActivity extends Activity {
                 "🕹 Estilo de botones: " + Prefs.ESTILOS_BOTON[prefs.estiloBoton()],
                 "🔘 Tamaño de botones: " + Prefs.TAMANOS_BOTONES[prefs.tamanoPreset()],
                 "📐 Pantalla: " + Prefs.ESCALA_PANTALLA[prefs.escalaPantalla()],
-                "🍊 Marco: " + Prefs.MARCOS[prefs.marco()],
+                "🖼 Relleno: " + Prefs.MARCOS[prefs.marco()],
+                "🔄 Orientación: " + Prefs.ORIENTACIONES[prefs.orientacion()],
                 "🚪 Salir (guarda partida)"};
         new AlertDialog.Builder(this)
                 .setTitle(romFile.getName())
@@ -570,11 +680,16 @@ public class EmulatorActivity extends Activity {
                                             (dd, ww) -> { prefs.set("escalaPantalla", ww); applyScaleType(); dd.dismiss(); paused = wasPaused; }).show();
                             break;
                         case 14:
-                            new AlertDialog.Builder(this).setTitle("Marco personalizado")
+                            new AlertDialog.Builder(this).setTitle("Relleno de pantalla (estilo consola)")
                                     .setSingleChoiceItems(Prefs.MARCOS, prefs.marco(),
-                                            (dd, ww) -> { prefs.set("marco", ww); filterOverlay.invalidate(); dd.dismiss(); paused = wasPaused; }).show();
+                                            (dd, ww) -> { prefs.set("marco", ww); if (fillBackground != null) fillBackground.invalidate(); filterOverlay.invalidate(); dd.dismiss(); paused = wasPaused; }).show();
                             break;
-                        case 15: finish(); break;
+                        case 15:
+                            new AlertDialog.Builder(this).setTitle("Orientación del juego")
+                                    .setSingleChoiceItems(Prefs.ORIENTACIONES, prefs.orientacion(),
+                                            (dd, ww) -> { prefs.set("orientacion", ww); dd.dismiss(); recreate(); }).show();
+                            break;
+                        case 16: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
@@ -725,11 +840,29 @@ public class EmulatorActivity extends Activity {
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             vibrator = (Vibrator) c.getSystemService(Context.VIBRATOR_SERVICE);
+            if (isVertical()) applyVerticalDefaults();
             for (Btn b : btns) {
-                String key = prefs.perfilPorJuego() ? romFile.getName() + ":" + b.label : b.label;
+                String key = controlKey(b);
                 b.fx = prefs.posX(key, b.fx);
                 b.fy = prefs.posY(key, b.fy);
                 b.scale = prefs.escalaBoton(key);
+            }
+        }
+
+        private String controlKey(Btn b) {
+            String key = prefs.perfilPorJuego() ? romFile.getName() + ":" + b.label : b.label;
+            return isVertical() ? key + ":v" : key;
+        }
+
+        private void applyVerticalDefaults() {
+            // Distribución tipo GBA SP: cruceta izquierda, A/B derecha, L/R arriba del cuerpo.
+            float[][] pos = {
+                    {0.22f, 0.66f}, {0.22f, 0.80f}, {0.11f, 0.73f}, {0.33f, 0.73f},
+                    {0.68f, 0.76f}, {0.85f, 0.66f}, {0.14f, 0.47f}, {0.86f, 0.47f},
+                    {0.38f, 0.93f}, {0.62f, 0.93f}, {0.84f, 0.88f}, {0.50f, 0.47f}};
+            for (int i = 0; i < btns.length && i < pos.length; i++) {
+                btns[i].fx = pos[i][0];
+                btns[i].fy = pos[i][1];
             }
         }
 
@@ -738,7 +871,7 @@ public class EmulatorActivity extends Activity {
             dragIndex = -1;
             if (!enabled) {
                 for (Btn b : btns) {
-                    String key = prefs.perfilPorJuego() ? romFile.getName() + ":" + b.label : b.label;
+                    String key = controlKey(b);
                     prefs.set("posx:" + key, b.fx);
                     prefs.set("posy:" + key, b.fy);
                     prefs.set("bscale:" + key, b.scale);
@@ -895,7 +1028,7 @@ public class EmulatorActivity extends Activity {
                     // Guardar al soltar también, por si sale sin terminar el modo edición
                     if (dragIndex >= 0) {
                         Btn b = btns[dragIndex];
-                        String key = prefs.perfilPorJuego() ? romFile.getName() + ":" + b.label : b.label;
+                        String key = controlKey(b);
                         prefs.set("posx:" + key, b.fx); prefs.set("posy:" + key, b.fy);
                         prefs.set("bscale:" + key, b.scale);
                     }

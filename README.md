@@ -72,13 +72,24 @@ la llave del proyecto (secretos `ORANGE_KEYSTORE_BASE64` /
   Grande, además del ajuste fino con deslizador.
 - Pantalla del juego: Original, Estirar a pantalla completa o Recortar y
   llenar.
-- Sin borde naranja simple: marco personalizado de naranjas con hoja
-  alrededor de la pantalla y estilos Sin marco, Consola, Neón, Retro, Hojas
-  verdes, Burbujas y Arcoíris.
+- Relleno de pantalla estilo consola: el espacio sobrante se llena con fondo
+  completo (ambiental del juego, consola clásica, neón oscuro, retro gris,
+  degradados o arcoíris suave), sin dibujos flotantes.
 - Carpeta de ROMs guardada con escaneo automático al iniciar (activable en
   Personalizar) y botón para escanear o cambiar la carpeta.
 - Portadas automáticas: se generan y guardan para cada ROM; si en la carpeta
   o ZIP hay una imagen con el mismo nombre que la ROM, se usa como carátula.
+
+## Novedades 1.5
+
+- Relleno estilo Pizza Boy: fondo completo alrededor del juego en vez de
+  naranjas flotantes. El estilo «Ambiental del juego» usa la propia escena
+  ampliada y oscurecida; también hay consola clásica, neón oscuro, retro
+  gris, degradado naranja/azul y arcoíris suave, elegibles en ☰ y en
+  Personalizar como «Relleno de pantalla».
+- Orientación Horizontal, Vertical (GBA SP) o Automática: en vertical la
+  pantalla va arriba con carcasa tipo SP (tapa, bisagra y cuerpo) y los
+  controles abajo; posiciones de botones separadas por orientación.
 
 El multijugador queda para una versión posterior.
 
