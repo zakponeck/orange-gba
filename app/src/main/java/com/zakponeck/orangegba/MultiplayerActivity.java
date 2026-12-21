@@ -48,6 +48,7 @@ public class MultiplayerActivity extends Activity {
     private final java.util.concurrent.ExecutorService nativeExec =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private AudioTrack audio;
+    private volatile boolean uiPending = false;
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
@@ -178,6 +179,7 @@ public class MultiplayerActivity extends Activity {
     private Button padButton(int player, String text, int key, int x, int y) {
         Button b = new Button(this);
         b.setText(text);
+        b.setContentDescription("Jugador " + (player + 1) + " botón " + text);
         b.setTextColor(Color.WHITE);
         b.setTextSize(16);
         b.setAllCaps(false);
@@ -198,6 +200,8 @@ public class MultiplayerActivity extends Activity {
     private Button smallButton(int player, String text, int key) {
         Button b = new Button(this);
         b.setText(text);
+        b.setContentDescription("Jugador " + (player + 1) + " botón " + text);
+        b.setMinHeight(dp(48));
         b.setTextColor(Color.WHITE);
         b.setTextSize(10);
         b.setAllCaps(false);
@@ -227,6 +231,7 @@ public class MultiplayerActivity extends Activity {
             buffers[p] = ByteBuffer.allocateDirect(256 * 224 * 2).order(ByteOrder.nativeOrder());
         renderThread = new Thread(() -> {
             while (running) {
+                boolean changed = false;
                 for (int p = 0; p < 2; p++) {
                     int wh = MultiplayerNative.copyFrame(p, buffers[p]);
                     int w = wh & 0xFFFF, h = wh >>> 16;
@@ -234,9 +239,18 @@ public class MultiplayerActivity extends Activity {
                     if (bitmaps[p] == null || bitmaps[p].getWidth() != w || bitmaps[p].getHeight() != h)
                         bitmaps[p] = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
                     buffers[p].rewind();
+                    buffers[p].limit(w * h * 2);
                     bitmaps[p].copyPixelsFromBuffer(buffers[p]);
-                    final int player = p;
-                    runOnUiThread(() -> screens[player].setImageBitmap(bitmaps[player]));
+                    changed = true;
+                }
+                // Un solo aviso a la UI por cuadro (antes dos, 120/s).
+                if (changed && !uiPending) {
+                    uiPending = true;
+                    runOnUiThread(() -> {
+                        uiPending = false;
+                        if (screens[0] != null) screens[0].setImageBitmap(bitmaps[0]);
+                        if (screens[1] != null) screens[1].setImageBitmap(bitmaps[1]);
+                    });
                 }
                 try { Thread.sleep(16); } catch (InterruptedException ignored) {}
             }

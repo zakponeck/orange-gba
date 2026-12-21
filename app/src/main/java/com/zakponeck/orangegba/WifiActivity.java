@@ -92,6 +92,7 @@ public class WifiActivity extends Activity {
     private final Bitmap[] bitmaps = new Bitmap[2];
     private final ByteBuffer[] buffers = new ByteBuffer[2];
     private AudioTrack audio;
+    private volatile boolean uiPending = false;
     private TextView netLabel;
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
@@ -525,7 +526,8 @@ public class WifiActivity extends Activity {
 
     private Button smallButton(String text, int key) {
         Button b = new Button(this);
-        b.setText(text); b.setTextColor(Color.WHITE); b.setTextSize(10);
+        b.setText(text); b.setContentDescription("Botón " + text); b.setMinHeight(dp(48));
+        b.setTextColor(Color.WHITE); b.setTextSize(10);
         b.setAllCaps(false);
         GradientDrawable g = new GradientDrawable();
         g.setColor(0x663A2410); g.setCornerRadius(dp(14));
@@ -555,13 +557,18 @@ public class WifiActivity extends Activity {
                             || bitmaps[p].getHeight() != h)
                         bitmaps[p] = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
                     buffers[p].rewind();
+                    buffers[p].limit(w * h * 2);
                     bitmaps[p].copyPixelsFromBuffer(buffers[p]);
                     changed = true;
                 }
-                if (changed) runOnUiThread(() -> {
-                    if (ownScreen != null) ownScreen.setImageBitmap(bitmaps[localPlayer]);
-                    if (otherScreen != null) otherScreen.setImageBitmap(bitmaps[1 - localPlayer]);
-                });
+                if (changed && !uiPending) {
+                    uiPending = true;
+                    runOnUiThread(() -> {
+                        uiPending = false;
+                        if (ownScreen != null) ownScreen.setImageBitmap(bitmaps[localPlayer]);
+                        if (otherScreen != null) otherScreen.setImageBitmap(bitmaps[1 - localPlayer]);
+                    });
+                }
                 try { Thread.sleep(16); } catch (InterruptedException ignored) {}
             }
         }, "orange-wifi-render");

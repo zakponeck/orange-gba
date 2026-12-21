@@ -56,6 +56,12 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicBoolean scanning =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private int totalRoms = 0;
+    private String searchQuery = "";
+    /** Carátulas fuera del hilo UI: decodificar PNG al desplazar causaba tirones. */
+    private final java.util.concurrent.ExecutorService coverExec =
+            java.util.concurrent.Executors.newFixedThreadPool(2);
+    private final java.util.Set<String> coversLoading =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     /** Caché de carátulas: sin ella cada celda decodificaba el PNG al desplazar. */
     private final android.util.LruCache<String, Bitmap> coverCache =
             new android.util.LruCache<String, Bitmap>(8 * 1024 * 1024) {
@@ -154,6 +160,17 @@ public class MainActivity extends Activity {
         Button add = chip("＋ Agregar ROMs");
         add.setOnClickListener(v -> pickRoms());
         actions.addView(add);
+        Button search = chip(searchQuery.isEmpty() ? "🔎 Buscar" : "🔎 «" + searchQuery + "» ✕");
+        search.setContentDescription(searchQuery.isEmpty() ? "Buscar juego en la biblioteca"
+                : "Quitar búsqueda " + searchQuery);
+        search.setOnClickListener(v -> {
+            if (!searchQuery.isEmpty()) { searchQuery = ""; buildUi(); }
+            else showSearch();
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.leftMargin = dp(8);
+        actions.addView(search, slp);
         Button view = chip("▦ Vista");
         view.setOnClickListener(v -> choose("Vista de biblioteca", Prefs.VISTAS, prefs.vista(),
                 i -> { prefs.set("vista", i); buildUi(); }));
@@ -266,6 +283,24 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    private void showSearch() {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint("Nombre del juego…");
+        input.setSingleLine(true);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        new AlertDialog.Builder(this).setTitle("🔎 Buscar en la biblioteca").setView(input)
+                .setPositiveButton("Buscar", (d, w) -> {
+                    searchQuery = input.getText().toString().trim();
+                    buildUi();
+                })
+                .setNegativeButton("Cancelar", null).show();
+    }
+
+    @Override protected void onDestroy() {
+        coverExec.shutdownNow();
+        super.onDestroy();
+    }
+
     private void refresh() {
         File[] files = romDir.listFiles((d, n) -> {
             String s = n.toLowerCase(java.util.Locale.ROOT);
@@ -273,6 +308,10 @@ public class MainActivity extends Activity {
         });
         totalRoms = files == null ? 0 : files.length;
         roms = files == null ? new ArrayList<>() : new ArrayList<>(Arrays.asList(files));
+        if (!searchQuery.isEmpty()) {
+            String q = searchQuery.toLowerCase(java.util.Locale.ROOT);
+            roms.removeIf(f -> !displayName(f).toLowerCase(java.util.Locale.ROOT).contains(q));
+        }
         if (prefs.biblioteca() == 1) roms.removeIf(f -> !prefs.favorito(f.getName()));
         String colSel = prefs.texto("coleccionSel", "");
         if (!colSel.isEmpty()) roms.removeIf(f -> !colSel.equals(prefs.coleccion(f.getName())));
@@ -288,7 +327,9 @@ public class MainActivity extends Activity {
             } else if (roms.isEmpty()) {
                 String col = prefs.texto("coleccionSel", "");
                 empty.setText("Sin juegos en esta vista (" + totalRoms + " en la biblioteca).\n"
-                        + (!col.isEmpty() ? "La colección «" + col + "» está vacía: cambia de colección en 🗂 Colecciones."
+                        + (!searchQuery.isEmpty() ? "Ningún juego coincide con «" + searchQuery
+                                + "»: toca el botón 🔎 para quitar la búsqueda."
+                        : !col.isEmpty() ? "La colección «" + col + "» está vacía: cambia de colección en 🗂 Colecciones."
                         : prefs.biblioteca() == 1 ? "Marca favoritos manteniendo presionado un juego."
                         : prefs.biblioteca() == 2 ? "Aún no has jugado ninguno."
                         : "Prueba con la vista «Todos» (★)."));
@@ -355,17 +396,36 @@ public class MainActivity extends Activity {
         return scaled;
     }
 
-    /** Carátula con caché: imagen del usuario, portada guardada o generada. */
-    private Bitmap coverBitmap(File rom, int w, int h) {
+    private String coverKey(File rom, int w, int h) {
         File cf = coverFile(rom);
-        String key = rom.getName() + "|" + w + "x" + h + "|"
+        return rom.getName() + "|" + w + "x" + h + "|"
                 + (cf.exists() ? cf.lastModified() + ":" + cf.length() : "gen");
+    }
+
+    /** Carátula ya en caché o null; nunca decodifica en el hilo UI. */
+    private Bitmap cachedCover(String key) {
         Bitmap cached = coverCache.get(key);
-        if (cached != null && !cached.isRecycled()) return cached;
-        Bitmap bmp = cf.exists() ? decodeScaled(cf, w, h) : null;
-        if (bmp == null) bmp = generatedCover(rom, w, h);
-        coverCache.put(key, bmp);
-        return bmp;
+        return cached != null && !cached.isRecycled() ? cached : null;
+    }
+
+    /** Carga la carátula en segundo plano y la pone solo si la celda sigue siendo ese juego. */
+    private void loadCoverAsync(File rom, int w, int h, String key, ImageView target) {
+        if (!coversLoading.add(key)) return;
+        try {
+            coverExec.execute(() -> {
+                File cf = coverFile(rom);
+                Bitmap bmp = cf.exists() ? decodeScaled(cf, w, h) : null;
+                if (bmp == null) bmp = generatedCover(rom, w, h);
+                coverCache.put(key, bmp);
+                coversLoading.remove(key);
+                Bitmap loaded = bmp;
+                runOnUiThread(() -> {
+                    if (key.equals(target.getTag())) target.setImageBitmap(loaded);
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            coversLoading.remove(key);
+        }
     }
 
     private Bitmap generatedCover(File rom, int w, int h) {
@@ -435,7 +495,16 @@ public class MainActivity extends Activity {
             int cw = isList ? dp(52) : dp(prefs.vista() == 2 ? 150 : 100);
             int ch = isList ? dp(52) : (int) (cw * 1.25f);
             holder.img.setLayoutParams(new LinearLayout.LayoutParams(cw, ch));
-            holder.img.setImageBitmap(coverBitmap(rom, Math.max(cw, 60), Math.max(ch, 60)));
+            int bw = Math.max(cw, 60), bh = Math.max(ch, 60);
+            String key = coverKey(rom, bw, bh);
+            holder.img.setTag(key);
+            Bitmap cached = cachedCover(key);
+            if (cached != null) holder.img.setImageBitmap(cached);
+            else {
+                holder.img.setImageBitmap(null);
+                holder.img.setBackgroundColor(0x33FFFFFF);
+                loadCoverAsync(rom, bw, bh, key, holder.img);
+            }
             holder.img.setContentDescription("Carátula de " + displayName(rom));
             holder.label.setText((prefs.favorito(rom.getName()) ? "★ " : "") + displayName(rom));
             holder.label.setTextSize(isList ? 16 : 13);
@@ -1066,7 +1135,7 @@ public class MainActivity extends Activity {
         });
 
         TextView about = new TextView(this);
-        about.setText("\nOrange GBA 1.12 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+        about.setText("\nOrange GBA 1.13 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
                 "Interfaz y puente propios. Sin juegos incluidos.");

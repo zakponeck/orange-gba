@@ -214,3 +214,22 @@ modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
   menos asignaciones por cuadro (batería); paquetes WiFi validados por
   remitente y longitud.
 - Audio nativo por bloques y fondo ambiental actualizado 1 vez/s.
+
+## Novedades 1.13
+
+- **Buscador en la biblioteca**: botón «🔎 Buscar» junto a «Agregar ROMs»;
+  filtra por nombre y se quita tocando el mismo botón (muestra la búsqueda
+  activa). Si nada coincide, el mensaje vacío lo explica.
+- **Carátulas sin tirones**: se decodifican en segundo plano (antes al
+  desplazar la cuadrícula se decodificaba el PNG en el hilo de la pantalla);
+  la celda muestra un fondo mientras carga y nunca pone la carátula de otro
+  juego al reutilizarse.
+- **Audio con menos retardo** en el juego individual: búfer como el del
+  multijugador (antes ~250 ms de colchón).
+- Correcciones: abrir trucos ya no despausa un juego que estaba pausado;
+  reiniciar limpia el rebobinado bajo el mismo candado del núcleo; el fondo
+  ambiental no lee el cuadro a mitad de copia; si la ROM ya no existe se
+  avisa en vez de cerrar la app.
+- Multijugador local y WiFi: un solo aviso a la pantalla por cuadro (antes
+  dos en pantalla dividida), cuadro copiado con su tamaño exacto y botones
+  SELECT/START de al menos 48 dp con descripción para accesibilidad.

@@ -83,6 +83,10 @@ public class EmulatorActivity extends Activity {
         prefs = new Prefs(this);
         applyOrientation();
         String path = getIntent().getStringExtra("rom");
+        if (path == null || !new File(path).exists()) {
+            Toast.makeText(this, "No se encontró la ROM", Toast.LENGTH_LONG).show();
+            finish(); return;
+        }
         romFile = new File(path);
         File saveDir = new File(getFilesDir(), "saves"); saveDir.mkdirs();
         saveFile = new File(saveDir, romFile.getName() + ".sav");
@@ -135,6 +139,7 @@ public class EmulatorActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         applyScreenFilter();
         controls = new ControlsView(this);
+        controls.setContentDescription("Controles táctiles del juego");
         root.addView(controls, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -273,7 +278,7 @@ public class EmulatorActivity extends Activity {
                         .setSampleRate(rate)
                         .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(Math.max(minBuf, rate))
+                .setBufferSizeInBytes(Math.max(minBuf, rate / 5))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
         audio.play();
@@ -392,7 +397,9 @@ public class EmulatorActivity extends Activity {
             float dw = frameW * scale, dh = frameH * scale;
             RectF dst = new RectF((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f);
             paint.setAlpha(255);
-            canvas.drawBitmap(bitmap, null, dst, paint);
+            synchronized (bitmapLock) {
+                if (!bitmap.isRecycled()) canvas.drawBitmap(bitmap, null, dst, paint);
+            }
             canvas.drawColor(0xA6000000);
             paint.setShader(new RadialGradient(w / 2f, h / 2f, Math.max(w, h) * 0.72f,
                     0x00000000, 0xCC000000, Shader.TileMode.CLAMP));
@@ -661,11 +668,11 @@ public class EmulatorActivity extends Activity {
         }
     }
 
-    private void showCheats() {
+    private void showCheats(boolean wasPaused) {
         String text = prefs.texto(cheatKey(), "");
         java.util.List<String> lines = new java.util.ArrayList<>();
         for (String line : text.split("\n")) if (!line.trim().isEmpty()) lines.add(line.trim());
-        if (lines.isEmpty()) { editCheats(); return; }
+        if (lines.isEmpty()) { editCheats(wasPaused); return; }
         String[] labels = new String[lines.size()];
         boolean[] checked = new boolean[lines.size()];
         for (int i = 0; i < lines.size(); i++) {
@@ -679,14 +686,14 @@ public class EmulatorActivity extends Activity {
                     for (int i = 0; i < labels.length; i++)
                         out.append(checked[i] ? labels[i] : "!off " + labels[i]).append("\n");
                     prefs.set(cheatKey(), out.toString());
-                    applyCheats(); toast("Trucos aplicados"); paused = false;
+                    applyCheats(); toast("Trucos aplicados"); paused = wasPaused;
                 })
-                .setNeutralButton("Editar códigos", (d, w) -> editCheats())
-                .setNegativeButton("Cancelar", (d, w) -> paused = false)
-                .setOnCancelListener(d -> paused = false).show();
+                .setNeutralButton("Editar códigos", (d, w) -> editCheats(wasPaused))
+                .setNegativeButton("Cancelar", (d, w) -> paused = wasPaused)
+                .setOnCancelListener(d -> paused = wasPaused).show();
     }
 
-    private void editCheats() {
+    private void editCheats(boolean wasPaused) {
         EditText input = new EditText(this);
         input.setHint("Un código por línea (GameShark/Action Replay/CodeBreaker)");
         input.setMinLines(5);
@@ -694,13 +701,13 @@ public class EmulatorActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Editar trucos").setView(input)
                 .setPositiveButton("Guardar", (d, w) -> {
                     prefs.set(cheatKey(), input.getText().toString());
-                    applyCheats(); toast("Trucos guardados"); paused = false;
+                    applyCheats(); toast("Trucos guardados"); paused = wasPaused;
                 })
                 .setNeutralButton("Quitar todos", (d, w) -> {
-                    prefs.set(cheatKey(), ""); applyCheats(); paused = false;
+                    prefs.set(cheatKey(), ""); applyCheats(); paused = wasPaused;
                 })
-                .setNegativeButton("Cancelar", (d, w) -> paused = false)
-                .setOnCancelListener(d -> paused = false).show();
+                .setNegativeButton("Cancelar", (d, w) -> paused = wasPaused)
+                .setOnCancelListener(d -> paused = wasPaused).show();
     }
 
     private void toggleRecording(boolean wasPaused) {
@@ -890,7 +897,7 @@ public class EmulatorActivity extends Activity {
                         case 4: chooseSlot(false, wasPaused); break;
                         case 5: screenshot(wasPaused); break;
                         case 6: toggleRecording(wasPaused); break;
-                        case 7: showCheats(); break;
+                        case 7: showCheats(wasPaused); break;
                         case 8:
                             new AlertDialog.Builder(this).setTitle("Filtro de pantalla")
                                     .setSingleChoiceItems(Prefs.FILTROS, prefs.filtroPantalla(),
@@ -910,8 +917,8 @@ public class EmulatorActivity extends Activity {
                             paused = controls != null && controls.editMode ? true : wasPaused;
                             break;
                         case 10:
-                            synchronized (coreLock) { Native.reset(); }
-                            rewindStates.clear(); paused = wasPaused; break;
+                            synchronized (coreLock) { Native.reset(); rewindStates.clear(); }
+                            paused = wasPaused; break;
                         case 11:
                             new AlertDialog.Builder(this).setTitle("Estilo de botones")
                                     .setSingleChoiceItems(Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
