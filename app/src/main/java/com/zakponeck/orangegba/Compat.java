@@ -38,6 +38,12 @@ final class Compat {
         view.requestApplyInsets();
     }
 
+    /** Día local (días desde 1970). java.time.LocalDate es API 26 y la app admite Android 7 (API 24). */
+    static long epochDay() {
+        long ahora = System.currentTimeMillis();
+        return Math.floorDiv(ahora + java.util.TimeZone.getDefault().getOffset(ahora), 86400000L);
+    }
+
     /** String.join es API 26; esto funciona también en Android 7. */
     static String join(String separator, Iterable<?> values) {
         StringBuilder out = new StringBuilder();

@@ -1281,7 +1281,7 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 .setNegativeButton("Cancelar", null).show();
     }
     private void play(File rom) {
-        long today = java.time.LocalDate.now().toEpochDay();
+        long today = Compat.epochDay();
         java.util.Set<Long> days = SafeLogic.parseDays(prefs.texto("diasJugados", ""));
         days.add(today);
         java.util.List<String> dayText = new ArrayList<>();
@@ -1462,7 +1462,7 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         }
         games.sort(Comparator.comparingLong((File f) -> prefs.segundos(f.getName()))
                 .reversed().thenComparing(File::getName));
-        long today = java.time.LocalDate.now().toEpochDay();
+        long today = Compat.epochDay();
         int streak = SafeLogic.streakDays(
                 SafeLogic.parseDays(prefs.texto("diasJugados", "")), today);
         StringBuilder msg = new StringBuilder();
