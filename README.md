@@ -23,6 +23,13 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.25
+
+- **Pulido**: los créditos en Ajustes muestran la versión real instalada
+  (leída del sistema, nunca queda vieja) de Brandon Alberto Mendoza
+  Morales (zakponeck), contacto vargvikernes05@gmail.com; al cerrar la
+  biblioteca se libera la caché de carátulas además de detener sus hilos.
+
 ## Novedades 1.24
 
 - **Android 7 sin cierre al abrir juegos**: fusionado el PR #1;

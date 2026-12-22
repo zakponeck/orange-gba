@@ -825,8 +825,15 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 .setNegativeButton("Cancelar", null).show();
     }
 
+    /** Versión real instalada (nunca queda vieja en los créditos). */
+    private String appVersion() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Exception e) { return "1.25"; }
+    }
+
     @Override protected void onDestroy() {
         if (coverExec != null) coverExec.shutdownNow();
+        if (coverCache != null) coverCache.evictAll();
         super.onDestroy();
     }
 
@@ -2441,7 +2448,7 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 v -> showDeviceInfo());
 
         TextView about = new TextView(this);
-        about.setText("\nOrange GBA 1.24 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+        about.setText("\nOrange GBA " + appVersion() + " · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
                 "Contacto: vargvikernes05@gmail.com\n" +
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
