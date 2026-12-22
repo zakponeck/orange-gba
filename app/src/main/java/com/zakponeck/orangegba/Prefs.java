@@ -9,7 +9,13 @@ public class Prefs {
     public static final int[] TEMA_ACENTO = {0xFFFF7A00, 0xFFFF7A00, 0xFFFF7A00, 0xFF2196F3, 0xFF9C27B0, 0xFF00C853};
     public static final String[] ESTILOS_BOTON = {"Clásico naranja", "Cristal", "Neón", "Retro gris", "Burbuja", "Minimalista"};
     public static final String[] VISTAS = {"Cuadrícula carátulas", "Lista", "Cuadrícula grande"};
-    public static final String[] FILTROS = {"Ninguno", "Suave", "LCD", "CRT", "Colores vivos"};
+    public static final String[] FILTROS = {"Ninguno", "Suave", "LCD", "CRT", "Colores vivos", "Píxel perfecto"};
+    public static final String[] ORDENES = {"Favoritos y nombre", "Nombre A-Z", "Nombre Z-A", "Recientes", "Más jugados", "Tiempo jugado", "Tamaño"};
+    public static final String[] PALETAS_GB = {"Grayscale", "DMG Green", "GB Pocket", "GB Light", "GBC Green →", "GBC Blue ←", "GBC Red ↑A", "GBC Gray ←B", "SGB 1-A", "SGB 2-A", "SGB 3-A", "SGB 4-A"};
+    public static final String[] CORRECCION_COLOR = {"OFF", "Auto", "GBA", "GBC"};
+    public static final String[] CORRECCION_COLOR_ETIQUETA = {"Desactivada", "Automática", "Game Boy Advance", "Game Boy Color"};
+    public static final String[] SOLAR = {"sensor", "0", "2", "4", "6", "8", "10"};
+    public static final String[] SOLAR_ETIQUETA = {"Sensor de luz del teléfono", "0 · oscuro", "2", "4", "6", "8", "10 · sol fuerte"};
     public static final String[] BIBLIOTECA = {"Todos", "Favoritos", "Recientes", "Más jugados"};
     public static final String[] MARCOS = {"Sin relleno", "Ambiental del juego", "Consola clásica", "Neón oscuro", "Retro gris", "Degradado naranja", "Degradado azul", "Arcoíris suave"};
     public static final String[] TAMANOS_BOTONES = {"Chico", "Mediano", "Grande"};
@@ -49,6 +55,13 @@ public class Prefs {
     /** Guardar estado automático al salir/cerrar y cargarlo al abrir el juego. */
     public boolean estadoAutomatico() { return sp.getBoolean("estadoAutomatico", true); }
     public int modeloGb() { return clamp(sp.getInt("modeloGb", 0), MODELOS_GB.length); }
+    public int orden() { return clamp(sp.getInt("orden", 0), ORDENES.length); }
+    public int paletaGb() { return clamp(sp.getInt("paletaGb", 0), PALETAS_GB.length); }
+    public int correccionColor() { return clamp(sp.getInt("correccionColor", 0), CORRECCION_COLOR.length); }
+    public int solar() { return clamp(sp.getInt("solar", 0), SOLAR.length); }
+    public boolean sensores() { return sp.getBoolean("sensores", true); }
+    public boolean rumble() { return sp.getBoolean("rumble", true); }
+    public int gamepadKey(String accion, int def) { return sp.getInt("pad:" + accion, def); }
     public String coleccion(String rom) { return sp.getString("col:" + rom, ""); }
     public long segundos(String rom) { return sp.getLong("secs:" + rom, 0); }
     public boolean favorito(String rom) { return sp.getBoolean("fav:" + rom, false); }

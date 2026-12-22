@@ -44,11 +44,12 @@ import java.util.Comparator;
 import java.util.List;
 
 public class MainActivity extends Activity {
-    private static final int REQ_ROM = 1, REQ_COVER = 2, REQ_BACKUP_OUT = 3, REQ_BACKUP_IN = 4, REQ_FOLDER = 5;
+    private static final int REQ_ROM = 1, REQ_COVER = 2, REQ_BACKUP_OUT = 3, REQ_BACKUP_IN = 4, REQ_FOLDER = 5, REQ_SAV_OUT = 6, REQ_SAV_IN = 7;
     private Prefs prefs;
     private File romDir, coverDir;
     private List<File> roms = new ArrayList<>();
     private File coverTarget;
+    private File savTarget;
     private GridView grid;
     private ListView list;
     private TextView empty;
@@ -201,6 +202,13 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp2.leftMargin = dp(8);
         actions.addView(filter, lp2);
+        Button sort = chip("⇅ " + Prefs.ORDENES[prefs.orden()]);
+        sort.setOnClickListener(v -> choose("Ordenar biblioteca", Prefs.ORDENES, prefs.orden(),
+                i -> { prefs.set("orden", i); buildUi(); }));
+        LinearLayout.LayoutParams lpSort = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpSort.leftMargin = dp(8);
+        actions.addView(sort, lpSort);
         root.addView(scrollableRow(actions));
         LinearLayout actions2 = new LinearLayout(this);
         actions2.setOrientation(LinearLayout.HORIZONTAL);
@@ -235,9 +243,12 @@ public class MainActivity extends Activity {
                 .setTitle("🔗 Multijugador")
                 .setItems(new String[]{"📱 Mismo teléfono (pantalla dividida)",
                         "📶 WiFi · Crear partida (dos teléfonos)",
-                        "📶 WiFi · Unirse a partida"}, (d, w) -> {
+                        "📶 WiFi · Unirse a partida",
+                        "🔵 Bluetooth · Crear partida",
+                        "🔵 Bluetooth · Unirse a partida"}, (d, w) -> {
                     if (w == 0) startMultiplayer();
-                    else startWifi(w == 1);
+                    else if (w <= 2) startWifi(w == 1);
+                    else startBluetooth(w == 3);
                 })
                 .show());
         LinearLayout.LayoutParams lp5 = new LinearLayout.LayoutParams(
@@ -253,7 +264,7 @@ public class MainActivity extends Activity {
         root.addView(scrollableRow(actions2));
 
         empty = new TextView(this);
-        empty.setText("Sin juegos en esta vista.\nToca «Agregar ROMs» y elige archivos .gba, .gb, .gbc o .zip con ROMs.\n\nOrange GBA no incluye juegos: usa copias de tus propios cartuchos.");
+        empty.setText("Sin juegos en esta vista.\nToca «Agregar ROMs» y elige archivos .gba, .gb, .gbc o .zip/.7z/.rar con ROMs.\n\nOrange GBA no incluye juegos: usa copias de tus propios cartuchos.");
         empty.setTextColor(0xFFCCCCCC); empty.setTextSize(15);
         empty.setGravity(Gravity.CENTER);
         empty.setPadding(dp(24), dp(40), dp(24), dp(24));
@@ -357,14 +368,29 @@ public class MainActivity extends Activity {
         String colSel = prefs.texto("coleccionSel", "");
         if (!colSel.isEmpty()) roms.removeIf(f -> !colSel.equals(prefs.coleccion(f.getName())));
         if (prefs.biblioteca() == 2) roms.removeIf(f -> prefs.ultimo(f.getName()) == 0);
-        if (prefs.biblioteca() == 2) roms.sort(Comparator.comparingLong((File f) -> prefs.ultimo(f.getName())).reversed());
-        else if (prefs.biblioteca() == 3) roms.sort(Comparator.comparingInt((File f) -> prefs.veces(f.getName())).reversed()
-                .thenComparing(f -> f.getName().toLowerCase(java.util.Locale.ROOT)));
-        else roms.sort(Comparator.comparing((File f) -> !prefs.favorito(f.getName()))
-                .thenComparing(f -> f.getName().toLowerCase(java.util.Locale.ROOT)));
+        Comparator<File> byName = Comparator.comparing(
+                (File f) -> f.getName().toLowerCase(java.util.Locale.ROOT));
+        switch (prefs.orden()) {
+            case 1: roms.sort(byName); break;
+            case 2: roms.sort(byName.reversed()); break;
+            case 3: roms.sort(Comparator.comparingLong(
+                    (File f) -> prefs.ultimo(f.getName())).reversed().thenComparing(byName)); break;
+            case 4: roms.sort(Comparator.comparingInt(
+                    (File f) -> prefs.veces(f.getName())).reversed().thenComparing(byName)); break;
+            case 5: roms.sort(Comparator.comparingLong(
+                    (File f) -> prefs.segundos(f.getName())).reversed().thenComparing(byName)); break;
+            case 6: roms.sort(Comparator.comparingLong(File::length).reversed().thenComparing(byName)); break;
+            default:
+                if (prefs.biblioteca() == 2) roms.sort(Comparator.comparingLong(
+                        (File f) -> prefs.ultimo(f.getName())).reversed());
+                else if (prefs.biblioteca() == 3) roms.sort(Comparator.comparingInt(
+                        (File f) -> prefs.veces(f.getName())).reversed().thenComparing(byName));
+                else roms.sort(Comparator.comparing((File f) -> !prefs.favorito(f.getName()))
+                        .thenComparing(byName));
+        }
         if (empty != null) {
             if (totalRoms == 0) {
-                empty.setText("Sin juegos todavía.\nToca «Agregar ROMs» y elige archivos .gba, .gb, .gbc o .zip con ROMs, o elige tu carpeta de ROMs.\n\nOrange GBA no incluye juegos: usa copias de tus propios cartuchos.");
+                empty.setText("Sin juegos todavía.\nToca «Agregar ROMs» y elige archivos .gba, .gb, .gbc o .zip/.7z/.rar con ROMs, o elige tu carpeta de ROMs.\n\nOrange GBA no incluye juegos: usa copias de tus propios cartuchos.");
             } else if (roms.isEmpty()) {
                 String col = prefs.texto("coleccionSel", "");
                 empty.setText("Sin juegos en esta vista (" + totalRoms + " en la biblioteca).\n"
@@ -643,6 +669,28 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void startBluetooth(boolean host) {
+        File[] files = romFilesSorted();
+        if (files.length == 0) {
+            Toast.makeText(this, "Primero agrega ROMs a la biblioteca", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] names = new String[files.length];
+        for (int i = 0; i < files.length; i++) names[i] = displayName(files[i]);
+        new AlertDialog.Builder(this)
+                .setTitle(host ? "🔵 Bluetooth · elige tu juego (Jugador 1)"
+                        : "🔵 Bluetooth · elige tu juego (Jugador 2)")
+                .setItems(names, (d, w) -> {
+                    Intent i = new Intent(this, WifiActivity.class);
+                    i.putExtra("host", host);
+                    i.putExtra("transport", "bluetooth");
+                    i.putExtra("rom", files[w].getAbsolutePath());
+                    startActivity(i);
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
     private void play(File rom) {
         prefs.set("last:" + rom.getName(), System.currentTimeMillis());
         prefs.set("plays:" + rom.getName(), prefs.veces(rom.getName()) + 1);
@@ -653,7 +701,9 @@ public class MainActivity extends Activity {
 
     private void romMenu(File rom) {
         String[] opts = {"▶ Jugar", prefs.favorito(rom.getName()) ? "☆ Quitar favorito" : "★ Marcar favorito",
-                "🖼 Cambiar carátula", "↺ Quitar carátula", "🗂 Colección", "ℹ Información", "✎ Renombrar", "🗑 Eliminar ROM"};
+                "🖼 Cambiar carátula", "↺ Quitar carátula", "🗂 Colección",
+                "💾 Exportar partida (.sav)", "📂 Importar partida (.sav)",
+                "ℹ Información", "✎ Renombrar", "🗑 Eliminar ROM"};
         new AlertDialog.Builder(this)
                 .setTitle(displayName(rom))
                 .setItems(opts, (d, w) -> {
@@ -671,7 +721,36 @@ public class MainActivity extends Activity {
                         case 3:
                             coverFile(rom).delete(); refresh(); break;
                         case 4: assignCollection(rom); break;
-                        case 5:
+                        case 5: {
+                            savTarget = rom;
+                            File sav = new File(new File(getFilesDir(), "saves"), rom.getName() + ".sav");
+                            if (!sav.exists()) {
+                                Toast.makeText(this, "Este juego aún no tiene partida .sav",
+                                        Toast.LENGTH_LONG).show();
+                                break;
+                            }
+                            Intent out = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                            out.setType("application/octet-stream");
+                            out.putExtra(Intent.EXTRA_TITLE, displayName(rom) + ".sav");
+                            startActivityForResult(out, REQ_SAV_OUT);
+                            break;
+                        }
+                        case 6: {
+                            savTarget = rom;
+                            new AlertDialog.Builder(this)
+                                    .setTitle("Importar partida (.sav)")
+                                    .setMessage("La partida elegida reemplazará la .sav actual de «"
+                                            + displayName(rom) + "». Se guarda una copia .bak de la anterior.")
+                                    .setPositiveButton("Elegir .sav", (dd, ww) -> {
+                                        Intent in = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                                        in.setType("*/*");
+                                        in.addCategory(Intent.CATEGORY_OPENABLE);
+                                        startActivityForResult(in, REQ_SAV_IN);
+                                    })
+                                    .setNegativeButton("Cancelar", null).show();
+                            break;
+                        }
+                        case 7:
                             new AlertDialog.Builder(this).setTitle(displayName(rom))
                                     .setMessage("Archivo: " + rom.getName() + "\nTamaño: " +
                                             String.format(java.util.Locale.ROOT, "%.2f MB", rom.length() / 1048576.0) +
@@ -680,8 +759,8 @@ public class MainActivity extends Activity {
                                             "\nColección: " + (prefs.coleccion(rom.getName()).isEmpty() ? "—" : prefs.coleccion(rom.getName())) +
                                             "\nTiempo jugado: " + (prefs.segundos(rom.getName()) / 60) + " min")
                                     .setPositiveButton("Cerrar", null).show(); break;
-                        case 6: renameRom(rom); break;
-                        case 7:
+                        case 8: renameRom(rom); break;
+                        case 9:
                             new AlertDialog.Builder(this)
                                     .setTitle("Eliminar ROM")
                                     .setMessage("Se borra «" + displayName(rom) + "» de Orange GBA. Tu archivo original no se toca y tu partida/estados se conservan por si la vuelves a agregar.")
@@ -791,9 +870,12 @@ public class MainActivity extends Activity {
                     moveAssociated(new File(getFilesDir(), "saves"),
                             rom.getName() + ".p2.sav", dst.getName() + ".p2.sav");
                     File states = new File(getFilesDir(), "states");
-                    for (int slot = 1; slot <= 3; slot++)
+                    for (int slot = 1; slot <= 10; slot++) {
                         moveAssociated(states, rom.getName() + ".state" + slot,
                                 dst.getName() + ".state" + slot);
+                        moveAssociated(states, rom.getName() + ".state" + slot + ".png",
+                                dst.getName() + ".state" + slot + ".png");
+                    }
                     moveAssociated(states, rom.getName() + ".autostate",
                             dst.getName() + ".autostate");
                     prefs.renombrarRom(rom.getName(), dst.getName());
@@ -831,8 +913,8 @@ public class MainActivity extends Activity {
                 for (Uri uri : uris) {
                     String name = queryName(uri);
                     String low = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
-                    if (low.endsWith(".zip")) {
-                        int extracted = extractZipRoms(uri, true);
+                    if (low.endsWith(".zip") || low.endsWith(".7z") || low.endsWith(".rar")) {
+                        int extracted = extractArchiveRoms(uri, low, true);
                         if (extracted > 0) ok += extracted; else bad++;
                         continue;
                     }
@@ -845,7 +927,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     refresh();
                     Toast.makeText(this, fok + " ROM(s) agregadas (incluye ZIP)" +
-                            (fbad > 0 ? " · " + fbad + " ignoradas (no .gba/.gb/.gbc/.zip)" : ""),
+                            (fbad > 0 ? " · " + fbad + " ignoradas (no .gba/.gb/.gbc/.zip/.7z/.rar)" : ""),
                             Toast.LENGTH_LONG).show();
                 });
             }).start();
@@ -890,6 +972,49 @@ public class MainActivity extends Activity {
                     }).start())
                     .setNegativeButton("Cancelar", null)
                     .show();
+        } else if (req == REQ_SAV_OUT && data.getData() != null && savTarget != null) {
+            Uri uri = data.getData();
+            File rom = savTarget;
+            new Thread(() -> {
+                boolean ok = false;
+                File sav = new File(new File(getFilesDir(), "saves"), rom.getName() + ".sav");
+                try (InputStream in = new FileInputStream(sav);
+                     java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    byte[] buf = new byte[65536]; int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    ok = true;
+                } catch (Exception ignored) {}
+                boolean done = ok;
+                runOnUiThread(() -> Toast.makeText(this, done
+                        ? "Partida .sav exportada (puedes guardarla en SD/carpeta)"
+                        : "No se pudo exportar la partida", Toast.LENGTH_LONG).show());
+            }).start();
+        } else if (req == REQ_SAV_IN && data.getData() != null && savTarget != null) {
+            Uri uri = data.getData();
+            File rom = savTarget;
+            new Thread(() -> {
+                boolean ok = false;
+                File saveDir = new File(getFilesDir(), "saves"); saveDir.mkdirs();
+                File sav = new File(saveDir, rom.getName() + ".sav");
+                try {
+                    if (sav.exists()) {
+                        File bak = new File(saveDir, rom.getName() + ".sav.bak");
+                        try (InputStream in = new FileInputStream(sav);
+                             FileOutputStream out = new FileOutputStream(bak)) {
+                            byte[] buf = new byte[65536]; int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        }
+                    }
+                    try (InputStream in = getContentResolver().openInputStream(uri)) {
+                        ok = in != null && writeStreamAtomic(in, sav, 4L * 1024 * 1024);
+                    }
+                } catch (Exception ignored) {}
+                boolean done = ok;
+                runOnUiThread(() -> Toast.makeText(this, done
+                        ? "Partida .sav importada (anterior en .bak)"
+                        : "No se pudo importar: .sav no válido o demasiado grande",
+                        Toast.LENGTH_LONG).show());
+            }).start();
         } else if (req == REQ_COVER && data.getData() != null && coverTarget != null) {
             Uri uri = data.getData();
             File target = coverTarget;
@@ -951,8 +1076,8 @@ public class MainActivity extends Activity {
                     pendingCovers.put(name.substring(0, name.lastIndexOf('.')).toLowerCase(java.util.Locale.ROOT), doc);
                     continue;
                 }
-                if (low.endsWith(".zip")) {
-                    int n = extractZipRoms(doc, false);
+                if (low.endsWith(".zip") || low.endsWith(".7z") || low.endsWith(".rar")) {
+                    int n = extractArchiveRoms(doc, low, false);
                     if (n > 0) counts[0] += n; else counts[1]++;
                 } else if (low.endsWith(".gba") || low.endsWith(".gb") ||
                         low.endsWith(".gbc") || low.endsWith(".sgb")) {
@@ -962,6 +1087,98 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    private boolean isRomName(String low) {
+        return low.endsWith(".gba") || low.endsWith(".gb")
+                || low.endsWith(".gbc") || low.endsWith(".sgb");
+    }
+
+    private boolean isCoverName(String low) {
+        return low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg");
+    }
+
+    private void applyArchiveCover(String name, byte[] imgBytes) {
+        String base = name.substring(0, name.lastIndexOf('.'));
+        for (String ext : new String[]{".gba", ".gb", ".gbc", ".sgb"}) {
+            File romGuess = new File(romDir, base + ext);
+            if (romGuess.exists() && !coverFile(romGuess).exists()) {
+                Bitmap bmp = decodeScaledBytes(imgBytes, 400, 500);
+                if (bmp != null) { writeCoverPng(romGuess, bmp); bmp.recycle(); }
+                break;
+            }
+        }
+    }
+
+    /** Importa ROMs desde ZIP, 7z o RAR (Commons Compress + Junrar, solo lectura). */
+    private int extractArchiveRoms(Uri uri, String lowName, boolean overwriteExisting) {
+        if (lowName.endsWith(".zip")) return extractZipRoms(uri, overwriteExisting);
+        File tmp = null;
+        int count = 0;
+        try {
+            tmp = File.createTempFile("orange-archive", lowName.endsWith(".7z") ? ".7z" : ".rar", getCacheDir());
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null || !writeStreamAtomic(in, tmp, 256L * 1024 * 1024)) return 0;
+            }
+            if (lowName.endsWith(".7z")) {
+                try (org.apache.commons.compress.archivers.sevenz.SevenZFile seven =
+                             new org.apache.commons.compress.archivers.sevenz.SevenZFile(tmp)) {
+                    org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry entry;
+                    while ((entry = seven.getNextEntry()) != null) {
+                        if (entry.isDirectory()) continue;
+                        String name = new File(entry.getName()).getName();
+                        String low = name.toLowerCase(java.util.Locale.ROOT);
+                        if (isCoverName(low)) {
+                            if (entry.getSize() > 8L * 1024 * 1024) continue;
+                            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                            byte[] buf = new byte[65536]; int n;
+                            InputStream in = seven.getInputStream(entry);
+                            while ((n = in.read(buf)) > 0 && bos.size() < 8 * 1024 * 1024)
+                                bos.write(buf, 0, n);
+                            applyArchiveCover(name, bos.toByteArray());
+                            continue;
+                        }
+                        if (!isRomName(low) || entry.getSize() > 64L * 1024 * 1024) continue;
+                        File dst = new File(romDir, name);
+                        if (dst.exists() && !overwriteExisting) continue;
+                        if (writeStreamAtomic(seven.getInputStream(entry), dst, 64L * 1024 * 1024))
+                            count++;
+                    }
+                }
+            } else {
+                try (com.github.junrar.Archive rar = new com.github.junrar.Archive(tmp)) {
+                    for (com.github.junrar.rarfile.FileHeader header : rar.getFileHeaders()) {
+                        if (header.isDirectory() || header.isEncrypted()) continue;
+                        String name = new File(header.getFileName()).getName();
+                        String low = name.toLowerCase(java.util.Locale.ROOT);
+                        if (isCoverName(low)) {
+                            if (header.getFullUnpackSize() > 8L * 1024 * 1024) continue;
+                            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                            rar.extractFile(header, bos);
+                            applyArchiveCover(name, bos.toByteArray());
+                            continue;
+                        }
+                        if (!isRomName(low) || header.getFullUnpackSize() > 64L * 1024 * 1024)
+                            continue;
+                        File dst = new File(romDir, name);
+                        if (dst.exists() && !overwriteExisting) continue;
+                        File outTmp = new File(dst.getAbsolutePath() + ".tmp");
+                        try (FileOutputStream out = new FileOutputStream(outTmp)) {
+                            rar.extractFile(header, out);
+                            out.getFD().sync();
+                        }
+                        if (outTmp.length() > 0 && outTmp.length() <= 64L * 1024 * 1024
+                                && outTmp.renameTo(dst)) count++;
+                        else outTmp.delete();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Archivo con contraseña, dañado o formato no soportado: se cuenta como ignorado.
+        } finally {
+            if (tmp != null) tmp.delete();
+        }
+        return count;
     }
 
     private int extractZipRoms(Uri uri, boolean overwriteExisting) {
@@ -1175,6 +1392,8 @@ public class MainActivity extends Activity {
                 i -> { prefs.set("tema", i); buildUi(); });
         addChoiceSetting(box, "▦ Vista biblioteca", Prefs.VISTAS, prefs.vista(),
                 i -> { prefs.set("vista", i); buildUi(); });
+        addChoiceSetting(box, "⇅ Ordenar biblioteca", Prefs.ORDENES, prefs.orden(),
+                i -> { prefs.set("orden", i); buildUi(); });
         addToggle(box, "🔎 Escaneo automático de carpeta al iniciar", prefs.escaneoAutomatico(),
                 v -> prefs.set("escaneoAutomatico", v));
         addSettingButton(box, prefs.texto("carpetaRoms", "").isEmpty() ?
@@ -1204,6 +1423,10 @@ public class MainActivity extends Activity {
                 prefs.escalaPantalla(), i -> prefs.set("escalaPantalla", i));
         addChoiceSetting(box, "📺 Filtro de pantalla", Prefs.FILTROS, prefs.filtroPantalla(),
                 i -> { prefs.set("filtroPantalla", i); prefs.set("filtro", i == 1); });
+        addChoiceSetting(box, "🎨 Paleta Game Boy", Prefs.PALETAS_GB, prefs.paletaGb(),
+                i -> prefs.set("paletaGb", i));
+        addChoiceSetting(box, "🌈 Corrección de color", Prefs.CORRECCION_COLOR_ETIQUETA,
+                prefs.correccionColor(), i -> prefs.set("correccionColor", i));
         addChoiceSetting(box, "🔄 Orientación", Prefs.ORIENTACIONES, prefs.orientacion(),
                 i -> prefs.set("orientacion", i));
         addChoiceSetting(box, "🖼 Relleno de pantalla", Prefs.MARCOS, prefs.marco(),
@@ -1222,6 +1445,12 @@ public class MainActivity extends Activity {
                 prefs.estadoAutomatico(), v -> prefs.set("estadoAutomatico", v));
         addChoiceSetting(box, "🎮 Consola para juegos GB/GBC", Prefs.MODELOS_GB, prefs.modeloGb(),
                 i -> prefs.set("modeloGb", i));
+        addChoiceSetting(box, "☀ Sensor solar Boktai", Prefs.SOLAR_ETIQUETA, prefs.solar(),
+                i -> prefs.set("solar", i));
+        addToggle(box, "🧭 Sensores inclinación/giroscopio/luz", prefs.sensores(),
+                v -> prefs.set("sensores", v));
+        addToggle(box, "📳 Vibración del cartucho (rumble)", prefs.rumble(),
+                v -> prefs.set("rumble", v));
 
         addSection(box, "💾 Respaldo");
         addSettingButton(box, "💾 Exportar respaldo (partidas/estados/carátulas)", v -> {
@@ -1237,7 +1466,7 @@ public class MainActivity extends Activity {
         });
 
         TextView about = new TextView(this);
-        about.setText("\nOrange GBA 1.14 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+        about.setText("\nOrange GBA 1.15 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
                 "Interfaz y puente propios. Sin juegos incluidos.");

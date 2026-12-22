@@ -72,6 +72,23 @@ for ABI in arm64-v8a armeabi-v7a; do
   "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$WORK/apk/lib/$ABI/liborangemp.so" || true
 done
 
+# Dependencias Java para importar 7z/RAR (versiones y hashes fijados).
+DEPS="$WORK/deps"
+mkdir -p "$DEPS"
+download_dep() {
+  local url="$1" file="$2" sha="$3"
+  if [ ! -f "$DEPS/$file" ]; then curl -fsSL "$url" -o "$DEPS/$file"; fi
+  echo "$sha  $DEPS/$file" | sha256sum -c - > /dev/null
+}
+download_dep "https://repo1.maven.org/maven2/org/apache/commons/commons-compress/1.28.0/commons-compress-1.28.0.jar" commons-compress-1.28.0.jar e1522945218456f3649a39bc4afd70ce4bd466221519dba7d378f2141a4642ca
+download_dep "https://repo1.maven.org/maven2/org/tukaani/xz/1.10/xz-1.10.jar" xz-1.10.jar 95c63c1a55b22dd6453890a419cc1a640f790bbf7d8ae82db1e30aefefb08888
+download_dep "https://repo1.maven.org/maven2/org/apache/commons/commons-lang3/3.18.0/commons-lang3-3.18.0.jar" commons-lang3-3.18.0.jar 4eeeae8d20c078abb64b015ec158add383ac581571cddc45c68f0c9ae0230720
+download_dep "https://repo1.maven.org/maven2/commons-io/commons-io/2.20.0/commons-io-2.20.0.jar" commons-io-2.20.0.jar df90bba0fe3cb586b7f164e78fe8f8f4da3f2dd5c27fa645f888100ccc25dd72
+download_dep "https://repo1.maven.org/maven2/commons-codec/commons-codec/1.19.0/commons-codec-1.19.0.jar" commons-codec-1.19.0.jar 5c3881e4f556855e9c532927ee0c9dfde94cc66760d5805c031a59887070af5f
+download_dep "https://repo1.maven.org/maven2/com/github/junrar/junrar/8.1.2/junrar-8.1.2.jar" junrar-8.1.2.jar 6f8204a7fa257af3fb127d0d71176bc5f55d9a572fc576d02d67bf79def19b15
+download_dep "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.jar" slf4j-api-2.0.17.jar 7b751d952061954d5abfed7181c1f645d336091b679891591d63329c622eb832
+DEPS_CP=$(printf '%s:' "$DEPS"/*.jar); DEPS_CP=${DEPS_CP%:}
+
 # 2) Recursos + manifiesto (limpio: clases/R viejos no deben quedar en el APK)
 rm -rf "$WORK/classes" "$WORK/gen"
 BT="$ANDROID_HOME/build-tools/35.0.0"
@@ -84,8 +101,8 @@ PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar"
 # 3) Java -> dex
 mkdir -p "$WORK/classes"
 find app/src/main/java "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
-javac -encoding UTF-8 -source 17 -target 17 -cp "$PLATFORM" -d "$WORK/classes" @"$WORK/sources.txt"
-"$BT/d8" --lib "$PLATFORM" --min-api 26 --output "$WORK" $(find "$WORK/classes" -name '*.class')
+javac -encoding UTF-8 -source 17 -target 17 -cp "$PLATFORM:$DEPS_CP" -d "$WORK/classes" @"$WORK/sources.txt"
+"$BT/d8" --lib "$PLATFORM" --min-api 26 --output "$WORK" $(find "$WORK/classes" -name '*.class') "$DEPS"/*.jar
 
 # 4) Empaquetar, alinear y firmar
 cp "$WORK/unsigned.apk" "$WORK/orange.apk"

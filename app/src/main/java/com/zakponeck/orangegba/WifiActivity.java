@@ -41,6 +41,17 @@ import java.nio.ByteOrder;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.Map;
+import android.Manifest;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothServerSocket;
+import android.bluetooth.BluetoothSocket;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.UUID;
 
 /**
  * Multijugador WiFi entre dos teléfonos en la misma red local.
@@ -57,6 +68,15 @@ public class WifiActivity extends Activity {
     private static final int RING = 8192;
 
     private boolean host;
+    private boolean bluetooth = false;
+    private static final UUID BT_UUID = UUID.fromString("4f474257-4f72-616e-6765-4742414c494e");
+    private BluetoothAdapter btAdapter;
+    private BluetoothServerSocket btServer;
+    private BluetoothSocket btSocket;
+    private DataInputStream btIn;
+    private DataOutputStream btOut;
+    private final Object btSendLock = new Object();
+    private static final int REQ_BT_PERMS = 91;
     private int localPlayer; // 0 anfitrión, 1 invitado
     private File ownRom;
     private TextView status;
@@ -102,12 +122,14 @@ public class WifiActivity extends Activity {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         host = getIntent().getBooleanExtra("host", true);
+        bluetooth = "bluetooth".equals(getIntent().getStringExtra("transport"));
         localPlayer = host ? 0 : 1;
         String rom = getIntent().getStringExtra("rom");
         if (rom == null) { finish(); return; }
         ownRom = new File(rom);
         showLobby();
-        if (host) startHost();
+        if (bluetooth) startBluetoothFlow();
+        else if (host) startHost();
         else startDiscovery();
     }
 
@@ -127,15 +149,29 @@ public class WifiActivity extends Activity {
             return insets;
         });
         TextView title = new TextView(this);
-        title.setText(host ? "📶 Multijugador WiFi · Crear partida"
-                : "📶 Multijugador WiFi · Unirse");
+        title.setText(bluetooth
+                ? (host ? "🔵 Multijugador Bluetooth · Crear partida"
+                        : "🔵 Multijugador Bluetooth · Unirse")
+                : (host ? "📶 Multijugador WiFi · Crear partida"
+                        : "📶 Multijugador WiFi · Unirse"));
         title.setTextColor(0xFFFF8C1A); title.setTextSize(22);
         root.addView(title);
         status = new TextView(this);
         status.setTextColor(Color.WHITE); status.setTextSize(15);
         status.setPadding(0, dp(12), 0, dp(12));
         root.addView(status);
-        if (host) {
+        if (bluetooth) {
+            status.setText("Tu juego: " + ownRom.getName()
+                    + (host
+                        ? "\nEsperando al otro teléfono por Bluetooth…\nEn el otro: Multijugador → Bluetooth → Unirse y toca este teléfono (deben estar emparejados)."
+                        : "\nToca el teléfono anfitrión emparejado para unirte:"));
+            hostList = new LinearLayout(this);
+            hostList.setOrientation(LinearLayout.VERTICAL);
+            ScrollView btScroll = new ScrollView(this);
+            btScroll.addView(hostList);
+            root.addView(btScroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        } else if (host) {
             status.setText("Tu juego: " + ownRom.getName()
                     + "\nEsperando al otro teléfono en la misma red WiFi…"
                     + "\nTu IP: " + ownIp()
@@ -222,6 +258,116 @@ public class WifiActivity extends Activity {
             lock.acquire();
             return lock;
         } catch (Exception e) { return null; }
+    }
+
+    // ---------- Bluetooth (mismo lockstep, transporte RFCOMM) ----------
+    private boolean btPermsGranted() {
+        if (android.os.Build.VERSION.SDK_INT < 31) return true;
+        return checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override public void onRequestPermissionsResult(int req, String[] perms, int[] grants) {
+        super.onRequestPermissionsResult(req, perms, grants);
+        if (req == REQ_BT_PERMS) {
+            if (btPermsGranted()) startBluetoothFlow();
+            else fail("Sin permiso Bluetooth no se puede jugar por Bluetooth. Actívalo en Ajustes de la app.");
+        }
+    }
+
+    private void startBluetoothFlow() {
+        if (!btPermsGranted()) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.BLUETOOTH_ADVERTISE}, REQ_BT_PERMS);
+            return;
+        }
+        BluetoothManager bm = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
+        btAdapter = bm == null ? null : bm.getAdapter();
+        if (btAdapter == null) { fail("Este teléfono no tiene Bluetooth"); return; }
+        if (!btAdapter.isEnabled()) {
+            fail("Activa Bluetooth en tu teléfono y vuelve a entrar");
+            try { startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)); }
+            catch (Exception ignored) {}
+            return;
+        }
+        if (host) {
+            try {
+                Intent discoverable = new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE);
+                discoverable.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300);
+                startActivity(discoverable);
+            } catch (Exception ignored) {}
+            new Thread(() -> {
+                try {
+                    btServer = btAdapter.listenUsingRfcommWithServiceRecord("OrangeGBA", BT_UUID);
+                    while (alive && !running) {
+                        BluetoothSocket socket;
+                        try { socket = btServer.accept(5000); }
+                        catch (Exception e) { continue; }
+                        if (socket != null && handshakeBluetooth(socket)) break;
+                    }
+                } catch (Exception e) {
+                    if (alive && !running) fail("No se pudo crear la partida Bluetooth: " + e.getMessage());
+                } finally {
+                    try { if (btServer != null) btServer.close(); } catch (Exception ignored) {}
+                }
+            }).start();
+        } else {
+            java.util.Set<BluetoothDevice> bonded;
+            try { bonded = btAdapter.getBondedDevices(); }
+            catch (SecurityException e) { fail("Sin permiso Bluetooth"); return; }
+            if (bonded == null || bonded.isEmpty()) {
+                status.setText("Tu juego: " + ownRom.getName()
+                        + "\nNo hay teléfonos emparejados. Empareja primero ambos teléfonos en Ajustes → Bluetooth.");
+                return;
+            }
+            for (BluetoothDevice device : bonded) {
+                String name;
+                try { name = device.getName(); } catch (SecurityException e) { name = null; }
+                Button b = lobbyButton("🔵 " + (name == null ? device.getAddress() : name));
+                b.setOnClickListener(v -> connectBluetooth(device));
+                if (hostList != null) hostList.addView(b);
+            }
+        }
+    }
+
+    private void connectBluetooth(BluetoothDevice device) {
+        if (connecting || running) return;
+        connecting = true;
+        status.setText("Conectando por Bluetooth…");
+        new Thread(() -> {
+            try {
+                BluetoothSocket socket = device.createRfcommSocketToServiceRecord(BT_UUID);
+                try { btAdapter.cancelDiscovery(); } catch (Exception ignored) {}
+                socket.connect();
+                handshakeBluetooth(socket);
+            } catch (Exception e) {
+                connecting = false;
+                fail("No se pudo conectar por Bluetooth: " + e.getMessage()
+                        + "\nRevisa que el otro teléfono haya creado la partida y estén emparejados.");
+            }
+        }).start();
+    }
+
+    private boolean handshakeBluetooth(BluetoothSocket socket) {
+        btSocket = socket;
+        try {
+            InputStream rawIn = socket.getInputStream();
+            OutputStream rawOut = socket.getOutputStream();
+            boolean ok = handshakeStreams(new DataInputStream(rawIn),
+                    new DataOutputStream(rawOut), true);
+            if (!ok) {
+                connecting = false;
+                try { socket.close(); } catch (Exception ignored) {}
+            }
+            return ok;
+        } catch (Exception e) {
+            connecting = false;
+            try { socket.close(); } catch (Exception ignored) {}
+            fail("Falló el intercambio Bluetooth: " + e.getMessage());
+            return false;
+        }
     }
 
     private void startHost() {
@@ -391,8 +537,21 @@ public class WifiActivity extends Activity {
         try {
             socket.setTcpNoDelay(true);
             socket.setSoTimeout(20000);
-            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-            DataInputStream in = new DataInputStream(socket.getInputStream());
+            peerAddr = socket.getInetAddress();
+            boolean ok = handshakeStreams(new DataInputStream(socket.getInputStream()),
+                    new DataOutputStream(socket.getOutputStream()), false);
+            if (ok) socket.close();
+            return ok;
+        } catch (Exception e) {
+            connecting = false;
+            try { socket.close(); } catch (Exception ignored) {}
+            fail("Falló el intercambio: " + e.getMessage());
+            return false;
+        }
+    }
+
+    private boolean handshakeStreams(DataInputStream in, DataOutputStream out, boolean keepOpen) {
+        try {
             runOnUiThread(() -> status.setText("Conectado. Intercambiando juegos y guardados…"));
             Object[] remote;
             if (host) { sendBundle(out); remote = readBundle(in); }
@@ -407,21 +566,24 @@ public class WifiActivity extends Activity {
             File saveDir = new File(getFilesDir(), "saves"); saveDir.mkdirs();
             File ownSave = new File(saveDir, ownRom.getName() + ".sav");
 
-            udp = new DatagramSocket();
-            out.writeInt(udp.getLocalPort()); out.flush();
-            peerUdpPort = in.readInt();
-            peerAddr = socket.getInetAddress();
+            if (keepOpen) {
+                btIn = in; btOut = out;
+            } else {
+                udp = new DatagramSocket();
+                out.writeInt(udp.getLocalPort()); out.flush();
+                peerUdpPort = in.readInt();
+            }
             if (host) { out.writeByte(1); out.flush(); }
             else in.readByte();
-            socket.close();
             startGame(remoteRom, remoteSave, ownSave, remoteName);
             return true;
         } catch (Exception e) {
             connecting = false;
-            try { socket.close(); } catch (Exception ignored) {}
             fail("Falló el intercambio: " + e.getMessage()
                     + (host ? "\nSigo esperando: inténtalo otra vez desde el otro teléfono."
-                            : "\nRevisa que ambos estén en la misma WiFi e inténtalo de nuevo."));
+                            : bluetooth
+                                ? "\nRevisa que ambos estén emparejados e inténtalo de nuevo."
+                                : "\nRevisa que ambos estén en la misma WiFi e inténtalo de nuevo."));
             return false;
         }
     }
@@ -445,8 +607,10 @@ public class WifiActivity extends Activity {
             if (ret < 0) {
                 MultiplayerNative.setNetplay(false);
                 if (udp != null) udp.close();
+        closeBluetooth();
+                closeBluetooth();
                 fail(ret == -2 ? "No se puede mezclar GBA con GB/GBC en el cable link"
-                        : "No se pudo iniciar el multijugador WiFi");
+                        : bluetooth ? "No se pudo iniciar el multijugador Bluetooth" : "No se pudo iniciar el multijugador WiFi");
                 runOnUiThread(this::finish);
                 return;
             }
@@ -462,7 +626,8 @@ public class WifiActivity extends Activity {
             new Thread(this::netLoop).start();
             new Thread(this::receiveLoop).start();
             runOnUiThread(() -> Toast.makeText(this,
-                    "📶 WiFi conectado · eres el Jugador " + (localPlayer + 1),
+                    (bluetooth ? "🔵 Bluetooth conectado" : "📶 WiFi conectado")
+                            + " · eres el Jugador " + (localPlayer + 1),
                     Toast.LENGTH_LONG).show());
         }).start();
     }
@@ -509,7 +674,7 @@ public class WifiActivity extends Activity {
         Button menu = new Button(this);
         menu.setText("☰"); menu.setTextColor(Color.WHITE);
         menu.setBackground(circle(0xCC3A2410));
-        menu.setContentDescription("Menú multijugador WiFi");
+        menu.setContentDescription(bluetooth ? "Menú multijugador Bluetooth" : "Menú multijugador WiFi");
         menu.setOnClickListener(v -> showMenu());
         FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(48), dp(48),
                 Gravity.TOP | Gravity.END);
@@ -673,7 +838,7 @@ public class WifiActivity extends Activity {
             if (!disconnectWarned && System.currentTimeMillis() - lastPacketAt > 6000) {
                 disconnectWarned = true;
                 runOnUiThread(() -> Toast.makeText(this,
-                        "⚠ Sin respuesta del otro teléfono (¿sigue en la misma WiFi?)",
+                        bluetooth ? "⚠ Sin respuesta del otro teléfono por Bluetooth" : "⚠ Sin respuesta del otro teléfono (¿sigue en la misma WiFi?)",
                         Toast.LENGTH_LONG).show());
             }
             try { Thread.sleep(8); } catch (InterruptedException ignored) {}
@@ -693,10 +858,14 @@ public class WifiActivity extends Activity {
             bb.putInt(start); bb.put((byte) count);
             for (int i = 0; i < count; i++) bb.putShort((short) localInputs[(start + i) % RING]);
             bb.putInt(hashFrame); bb.putInt(hash0); bb.putInt(hash1);
-            sendPacket.setLength(bb.position());
-            sendPacket.setAddress(peerAddr);
-            sendPacket.setPort(peerUdpPort);
-            udp.send(sendPacket);
+            if (bluetooth) {
+                sendBluetoothFrame(sendBuf, bb.position());
+            } else {
+                sendPacket.setLength(bb.position());
+                sendPacket.setAddress(peerAddr);
+                sendPacket.setPort(peerUdpPort);
+                udp.send(sendPacket);
+            }
         } catch (Exception ignored) {}
     }
 
@@ -705,21 +874,51 @@ public class WifiActivity extends Activity {
             ByteBuffer bb = ByteBuffer.allocate(4);
             bb.putShort((short) 0x4F47); bb.put((byte) 2); bb.put((byte) code);
             byte[] data = bb.array();
-            for (int i = 0; i < 3; i++)
-                udp.send(new DatagramPacket(data, data.length, peerAddr, peerUdpPort));
+            if (bluetooth) {
+                sendBluetoothFrame(data, data.length);
+            } else {
+                for (int i = 0; i < 3; i++)
+                    udp.send(new DatagramPacket(data, data.length, peerAddr, peerUdpPort));
+            }
         } catch (Exception ignored) {}
+    }
+
+    private void sendBluetoothFrame(byte[] data, int len) {
+        if (btOut == null) return;
+        synchronized (btSendLock) {
+            try {
+                btOut.writeShort(len);
+                btOut.write(data, 0, len);
+                btOut.flush();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void closeBluetooth() {
+        try { if (btServer != null) btServer.close(); } catch (Exception ignored) {}
+        try { if (btSocket != null) btSocket.close(); } catch (Exception ignored) {}
     }
 
     private void receiveLoop() {
         byte[] buf = new byte[512];
         while (running) {
-            DatagramPacket p = new DatagramPacket(buf, buf.length);
-            try { udp.receive(p); } catch (Exception e) { break; }
-            if (peerAddr == null || !peerAddr.equals(p.getAddress())
-                    || p.getPort() != peerUdpPort) continue;
+            int packetLen;
+            if (bluetooth) {
+                try {
+                    packetLen = btIn.readUnsignedShort();
+                    if (packetLen <= 0 || packetLen > buf.length) break;
+                    btIn.readFully(buf, 0, packetLen);
+                } catch (Exception e) { break; }
+            } else {
+                DatagramPacket p = new DatagramPacket(buf, buf.length);
+                try { udp.receive(p); } catch (Exception e) { break; }
+                if (peerAddr == null || !peerAddr.equals(p.getAddress())
+                        || p.getPort() != peerUdpPort) continue;
+                packetLen = p.getLength();
+            }
             lastPacketAt = System.currentTimeMillis();
             disconnectWarned = false;
-            ByteBuffer bb = ByteBuffer.wrap(p.getData(), 0, p.getLength());
+            ByteBuffer bb = ByteBuffer.wrap(buf, 0, packetLen);
             if (bb.remaining() < 3 || bb.getShort() != (short) 0x4F47) continue;
             int type = bb.get();
             if (type == 2) {
@@ -774,7 +973,7 @@ public class WifiActivity extends Activity {
 
     private void showMenu() {
         new AlertDialog.Builder(this)
-                .setTitle("Multijugador WiFi 📶")
+                .setTitle(bluetooth ? "Multijugador Bluetooth 🔵" : "Multijugador WiFi 📶")
                 .setItems(new String[]{
                         paused ? "▶ Continuar (ambos)" : "⏸ Pausar (ambos)",
                         "ℹ Cómo se juega",
@@ -787,7 +986,9 @@ public class WifiActivity extends Activity {
                         case 1:
                             new AlertDialog.Builder(this)
                                     .setTitle("Cómo se juega")
-                                    .setMessage("Dos teléfonos en la misma red WiFi, unidos por cable link emulado. "
+                                    .setMessage((bluetooth
+                                            ? "Dos teléfonos emparejados por Bluetooth, unidos por cable link emulado. "
+                                            : "Dos teléfonos en la misma red WiFi, unidos por cable link emulado. ")
                                             + "Cada quien ve su pantalla grande y la del otro en pequeño.\n\n"
                                             + "• En cada juego entra a su modo de enlace/intercambio como si hubiera cable.\n"
                                             + "• Los botones viajan con ~100 ms de retardo fijo para que la partida no se desincronice.\n"
@@ -899,6 +1100,7 @@ public class WifiActivity extends Activity {
         boolean wasRunning = running;
         running = false;
         if (udp != null) udp.close();
+        closeBluetooth();
         if (audio != null) { try { audio.stop(); audio.release(); } catch (Exception ignored) {} }
         // Esperar a render/audio antes de descargar el núcleo.
         joinQuietly(renderThread);

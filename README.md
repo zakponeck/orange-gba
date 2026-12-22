@@ -19,9 +19,9 @@ Interfaz propia con personalización:
 - **Multijugador local (cable link)**: pantalla dividida en el mismo teléfono,
   dos instancias unidas por los drivers lockstep de mGBA (GBA y GB/GBC),
   controles táctiles para ambos y soporte de dos mandos.
-- **Multijugador WiFi**: dos teléfonos en la misma red local, cada quien con
-  su pantalla y su guardado; descubrimiento automático de partidas o IP
-  manual.
+- **Multijugador WiFi y Bluetooth**: dos teléfonos en la misma red local o
+  emparejados por Bluetooth, cada quien con su pantalla y su guardado;
+  descubrimiento automático de partidas WiFi o IP manual.
 
 ## Núcleo de emulación
 
@@ -254,3 +254,30 @@ modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
   pausa coordinada en ambos teléfonos al pasar a segundo plano y botones con
   descripción. Multijugador local: render/audio detenidos en pausa/segundo
   plano (batería) y botones soltados al salir.
+
+## Novedades 1.15
+
+- **Multijugador Bluetooth**: 🔗 Multijugador → Bluetooth · Crear/Unirse entre
+  teléfonos emparejados, mismo cable link lockstep que WiFi (sin mezclar
+  GBA con GB/GBC; RTC puede desincronizarse).
+- **Cámara lenta** x0.25/x0.5 además de avance x2/x4/x8 y rebobinar.
+- **10 ranuras de estado** con foto y fecha/hora, borrar ranura y respaldo
+  automático; exportar/importar **.sav por juego** a carpeta/SD (importar
+  conserva copia .bak).
+- **Biblioteca**: ordenar por nombre/recientes/más jugados/tiempo/tamaño e
+  importar ROMs desde **ZIP, 7z y RAR** (sin contraseña; carátula con el
+  mismo nombre dentro del archivo).
+- **Trucos con nombre**: `Nombre :: código` GameShark/Action Replay/
+  CodeBreaker, activables uno por uno por juego.
+- **Sensores reales**: inclinación, giroscopio y luz del teléfono para juegos
+  con sensor (WarioWare Twisted, Yoshi Topsy-Turvy, Boktai), sensor solar
+  manual/sensor, vibración del cartucho (rumble) y **remapeo de mando**
+  Bluetooth/USB desde ☰.
+- **Imagen**: filtro Píxel perfecto, paletas Game Boy del núcleo, corrección
+  de color GBA/GBC/Auto, LCD ghosting con filtro LCD, marcos/rellenos,
+  capturas y GIF.
+- **Game Boy Camera**: ☰ → Imagen para Game Boy Camera usa una foto elegida
+  como fuente de imagen del cartucho.
+- Límites honestos: Game Boy Printer, e-Reader, Lua y RetroAchievements no
+  están expuestos por el núcleo libretro usado; el RTC sigue la hora del
+  teléfono sin ajuste manual. Logros locales ya existían en la biblioteca.

@@ -22,6 +22,7 @@ import android.os.Vibrator;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -39,6 +40,12 @@ import android.os.Environment;
 import android.widget.EditText;
 import java.io.OutputStream;
 import java.util.ArrayDeque;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.content.Intent;
+import android.graphics.BitmapFactory;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -56,7 +63,15 @@ public class EmulatorActivity extends Activity {
     /** Pausa por ciclo de vida: en segundo plano el juego y el audio se detienen. */
     private volatile boolean lifecyclePaused = false;
     private int cachedRendimiento = 0;
-    private volatile int speed = 1;
+    private static final float[] SPEEDS = {0.25f, 0.5f, 1f, 2f, 4f, 8f};
+    private volatile int speedIndex = 2;
+    private float speed() { return SPEEDS[speedIndex]; }
+    private String speedLabel() { float v = speed(); return v < 1 ? "x" + v : "x" + (int) v; }
+    private SensorManager sensorManager;
+    private SensorEventListener sensorListener;
+    private long lastRumbleMs = 0;
+    private String remapAction = null;
+    private static final int REQ_CAMERA_IMAGE = 77;
     private Thread emuThread;
     private AudioTrack audio;
     private int frameW = 240, frameH = 160;
@@ -250,6 +265,7 @@ public class EmulatorActivity extends Activity {
         File saveDir = new File(getFilesDir(), "saves"); saveDir.mkdirs();
         // Consola elegida para juegos GB/GBC (GB, GBC, GBA o Super Game Boy).
         Native.setGbModel(Prefs.MODELOS_GB_VALOR[prefs.modeloGb()]);
+        applyCoreOptions();
         if (!Native.loadCore(corePath, sysDir.getAbsolutePath(), saveDir.getAbsolutePath())) {
             toast("No se pudo cargar el núcleo mGBA");
             finish(); return;
@@ -274,6 +290,66 @@ public class EmulatorActivity extends Activity {
         running = true;
         emuThread = new Thread(this::emuLoop, "orange-emu");
         emuThread.start();
+    }
+
+    private void applyCoreOptions() {
+        Native.setCoreOption("mgba_gb_colors", Prefs.PALETAS_GB[prefs.paletaGb()]);
+        Native.setCoreOption("mgba_color_correction", Prefs.CORRECCION_COLOR[prefs.correccionColor()]);
+        Native.setCoreOption("mgba_solar_sensor_level", Prefs.SOLAR[prefs.solar()]);
+        Native.setCoreOption("mgba_interframe_blending", prefs.filtroPantalla() == 2 ? "lcd_ghosting_fast" : "OFF");
+        Native.setSensorsEnabled(prefs.sensores());
+    }
+
+    private void startSensors() {
+        if (!prefs.sensores()) return;
+        if (sensorManager == null)
+            sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        if (sensorManager == null) return;
+        if (sensorListener == null) sensorListener = new SensorEventListener() {
+            @Override public void onSensorChanged(SensorEvent e) {
+                int t = e.sensor.getType();
+                if (t == Sensor.TYPE_LINEAR_ACCELERATION || t == Sensor.TYPE_ACCELEROMETER) {
+                    Native.setSensorValue(0, e.values[0]);
+                    Native.setSensorValue(1, e.values[1]);
+                    Native.setSensorValue(2, e.values[2]);
+                } else if (t == Sensor.TYPE_GYROSCOPE) {
+                    Native.setSensorValue(3, e.values[0]);
+                    Native.setSensorValue(4, e.values[1]);
+                    Native.setSensorValue(5, e.values[2]);
+                } else if (t == Sensor.TYPE_LIGHT) {
+                    Native.setSensorValue(6, e.values[0]);
+                }
+            }
+            @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+        };
+        Sensor accel = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
+        if (accel == null) accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        if (accel != null) sensorManager.registerListener(sensorListener, accel, SensorManager.SENSOR_DELAY_GAME);
+        Sensor gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+        if (gyro != null) sensorManager.registerListener(sensorListener, gyro, SensorManager.SENSOR_DELAY_GAME);
+        Sensor light = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT);
+        if (light != null) sensorManager.registerListener(sensorListener, light, SensorManager.SENSOR_DELAY_NORMAL);
+    }
+
+    private void stopSensors() {
+        if (sensorManager != null && sensorListener != null)
+            sensorManager.unregisterListener(sensorListener);
+    }
+
+    private void pollRumble() {
+        if (!prefs.rumble()) return;
+        float level = Native.rumbleLevel();
+        long now = System.currentTimeMillis();
+        if (level > 0.05f && now - lastRumbleMs >= 120) {
+            lastRumbleMs = now;
+            try {
+                Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (v != null && v.hasVibrator()) {
+                    int amp = Math.max(1, Math.min(255, Math.round(level * 255)));
+                    v.vibrate(VibrationEffect.createOneShot(45, amp));
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
     private void startAudio() {
@@ -308,7 +384,8 @@ public class EmulatorActivity extends Activity {
             int audioCount = 0;
             synchronized (coreLock) {
                 if (frameCounter % 60 == 0) cachedRendimiento = prefs.rendimiento();
-                for (int i = 0; i < speed; i++) {
+                int framesThisTick = speed() >= 1 ? (int) speed() : 1;
+                for (int i = 0; i < framesThisTick; i++) {
                     frameCounter++;
                     if (controls != null) controls.applyTurbo(frameCounter);
                     Native.runFrame();
@@ -324,7 +401,7 @@ public class EmulatorActivity extends Activity {
                 // Copiar cuadro y audio bajo el candado: guardar/cargar estado,
                 // reiniciar o trucos desde la UI no compiten con el núcleo.
                 wh = Native.copyFrame(frameBuffer);
-                if (audio != null && speed == 1) {
+                if (audio != null && speed() == 1) {
                     audioCount = Native.drainAudio(audioBuf);
                 } else {
                     // Avance rápido / sin sonido: vaciar para no acumular
@@ -368,7 +445,8 @@ public class EmulatorActivity extends Activity {
                 }
             }
             if (audio != null && audioCount > 0) audio.write(audioBuf, 0, audioCount);
-            next += frameNs;
+            pollRumble();
+            next += (long) (frameNs / Math.min(1f, speed()));
             long sleep = next - System.nanoTime();
             if (sleep > 0) {
                 try { Thread.sleep(sleep / 1_000_000, (int) (sleep % 1_000_000)); }
@@ -646,6 +724,10 @@ public class EmulatorActivity extends Activity {
             matrix.setSaturation(1.35f);
             screen.setColorFilter(new ColorMatrixColorFilter(matrix));
         } else screen.setColorFilter(null);
+        // Píxel perfecto: sin suavizado al escalar. Suave: con suavizado.
+        Paint layerPaint = new Paint();
+        if (filter == 1) layerPaint.setFlags(Paint.FILTER_BITMAP_FLAG);
+        screen.setLayerType(View.LAYER_TYPE_HARDWARE, layerPaint);
         if (filterOverlay != null) filterOverlay.invalidate();
     }
 
@@ -673,7 +755,10 @@ public class EmulatorActivity extends Activity {
             int index = 0;
             for (String line : text.split("\n")) {
                 String code = line.trim();
-                if (!code.isEmpty() && !code.startsWith("!off ")) Native.setCheat(index++, true, code);
+                if (code.isEmpty() || code.startsWith("!off ")) continue;
+                int sep = code.indexOf("::");
+                if (sep >= 0) code = code.substring(sep + 2).trim();
+                if (!code.isEmpty()) Native.setCheat(index++, true, code);
             }
         }
     }
@@ -687,14 +772,19 @@ public class EmulatorActivity extends Activity {
         boolean[] checked = new boolean[lines.size()];
         for (int i = 0; i < lines.size(); i++) {
             checked[i] = !lines.get(i).startsWith("!off ");
-            labels[i] = checked[i] ? lines.get(i) : lines.get(i).substring(5);
+            String raw = checked[i] ? lines.get(i) : lines.get(i).substring(5);
+            int sep = raw.indexOf("::");
+            labels[i] = sep >= 0 ? raw.substring(0, sep).trim() : raw;
         }
         new AlertDialog.Builder(this).setTitle("Trucos (toca para activar/desactivar)")
                 .setMultiChoiceItems(labels, checked, (d, w, isChecked) -> checked[w] = isChecked)
                 .setPositiveButton("Aplicar", (d, w) -> {
                     StringBuilder out = new StringBuilder();
-                    for (int i = 0; i < labels.length; i++)
-                        out.append(checked[i] ? labels[i] : "!off " + labels[i]).append("\n");
+                    for (int i = 0; i < lines.size(); i++) {
+                        String raw = lines.get(i).startsWith("!off ")
+                                ? lines.get(i).substring(5) : lines.get(i);
+                        out.append(checked[i] ? raw : "!off " + raw).append("\n");
+                    }
                     prefs.set(cheatKey(), out.toString());
                     applyCheats(); toast("Trucos aplicados"); paused = wasPaused;
                 })
@@ -705,7 +795,7 @@ public class EmulatorActivity extends Activity {
 
     private void editCheats(boolean wasPaused) {
         EditText input = new EditText(this);
-        input.setHint("Un código por línea (GameShark/Action Replay/CodeBreaker)");
+        input.setHint("Nombre :: código por línea (GameShark/Action Replay/CodeBreaker)");
         input.setMinLines(5);
         input.setPadding(dp(20), dp(12), dp(20), dp(12));
         input.setText(prefs.texto(cheatKey(), "").replace("!off ", ""));
@@ -881,7 +971,7 @@ public class EmulatorActivity extends Activity {
         paused = true;
         String[] opts = {
                 wasPaused ? "▶ Continuar" : "⏸ Pausar",
-                "⏩ Velocidad: x" + speed + " (toca para cambiar)",
+                "⏩ Velocidad: " + speedLabel() + " (cámara lenta x0.25/x0.5 y avance x2/x4/x8)",
                 "↶ Rebobinar 5 segundos",
                 "💾 Guardar estado", "📂 Cargar estado",
                 "📸 Captura de pantalla",
@@ -899,6 +989,12 @@ public class EmulatorActivity extends Activity {
                 "💾 Guardado automático: " + (prefs.estadoAutomatico() ? "Activado (guarda al salir y carga al abrir)" : "Desactivado"),
                 "🎮 Consola GB/GBC: " + Prefs.MODELOS_GB[prefs.modeloGb()] + (isGbGame() ? "" : " (para juegos .gb/.gbc)"),
                 "🗑 Borrar estado automático de este juego",
+                "🎨 Paleta Game Boy: " + Prefs.PALETAS_GB[prefs.paletaGb()],
+                "🌈 Corrección de color: " + Prefs.CORRECCION_COLOR_ETIQUETA[prefs.correccionColor()],
+                "☀ Sensor solar Boktai: " + Prefs.SOLAR_ETIQUETA[prefs.solar()],
+                "🧭 Sensores inclinación/giroscopio/luz: " + (prefs.sensores() ? "Activados" : "Desactivados"),
+                "📷 Imagen para Game Boy Camera",
+                "🎮 Remapear mando Bluetooth/USB",
                 "🚪 Salir (guarda partida y estado)"};
         new AlertDialog.Builder(this)
                 .setTitle(romFile.getName())
@@ -906,8 +1002,8 @@ public class EmulatorActivity extends Activity {
                     switch (w) {
                         case 0: paused = !wasPaused; break;
                         case 1:
-                            speed = speed == 1 ? 2 : speed == 2 ? 4 : speed == 4 ? 8 : 1;
-                            toast("Velocidad x" + speed);
+                            speedIndex = (speedIndex + 1) % SPEEDS.length;
+                            toast("Velocidad " + speedLabel());
                             paused = wasPaused; break;
                         case 2: rewindSeconds(5); paused = wasPaused; break;
                         case 3: chooseSlot(true, wasPaused); break;
@@ -921,7 +1017,7 @@ public class EmulatorActivity extends Activity {
                                             (dd, ww) -> {
                                                 prefs.set("filtroPantalla", ww);
                                                 prefs.set("filtro", ww == 1);
-                                                applyScreenFilter();
+                                                applyScreenFilter(); applyCoreOptions();
                                                 dd.dismiss(); paused = wasPaused;
                                             })
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
@@ -1020,49 +1116,136 @@ public class EmulatorActivity extends Activity {
                             if (autoStateFile().delete()) toast("Estado automático borrado (se guardará de nuevo al salir si sigue activado)");
                             else toast("Este juego no tiene estado automático");
                             paused = wasPaused; break;
-                        case 20: finish(); break;
+                        case 20:
+                            new AlertDialog.Builder(this).setTitle("Paleta Game Boy")
+                                    .setSingleChoiceItems(Prefs.PALETAS_GB, prefs.paletaGb(),
+                                            (dd, ww) -> { prefs.set("paletaGb", ww); applyCoreOptions(); dd.dismiss(); paused = wasPaused; })
+                                    .setOnCancelListener(dd -> paused = wasPaused).show();
+                            break;
+                        case 21:
+                            new AlertDialog.Builder(this).setTitle("Corrección de color (pantalla real)")
+                                    .setSingleChoiceItems(Prefs.CORRECCION_COLOR_ETIQUETA, prefs.correccionColor(),
+                                            (dd, ww) -> { prefs.set("correccionColor", ww); applyCoreOptions(); dd.dismiss(); paused = wasPaused; })
+                                    .setOnCancelListener(dd -> paused = wasPaused).show();
+                            break;
+                        case 22:
+                            new AlertDialog.Builder(this).setTitle("Sensor solar (Boktai)")
+                                    .setSingleChoiceItems(Prefs.SOLAR_ETIQUETA, prefs.solar(),
+                                            (dd, ww) -> { prefs.set("solar", ww); applyCoreOptions(); dd.dismiss(); paused = wasPaused; })
+                                    .setOnCancelListener(dd -> paused = wasPaused).show();
+                            break;
+                        case 23:
+                            prefs.set("sensores", !prefs.sensores());
+                            applyCoreOptions();
+                            if (prefs.sensores()) startSensors(); else stopSensors();
+                            toast(prefs.sensores() ? "Sensores activados" : "Sensores desactivados");
+                            paused = wasPaused; break;
+                        case 24: {
+                            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                            pick.setType("image/*");
+                            pick.addCategory(Intent.CATEGORY_OPENABLE);
+                            startActivityForResult(pick, REQ_CAMERA_IMAGE);
+                            paused = wasPaused; break;
+                        }
+                        case 25: showGamepadRemap(wasPaused); break;
+                        case 26: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
                 .show();
     }
 
+    private File stateThumbFile(int slot) {
+        File dir = new File(getFilesDir(), "states"); dir.mkdirs();
+        return new File(dir, romFile.getName() + ".state" + slot + ".png");
+    }
+
     private void chooseSlot(boolean save, boolean wasPaused) {
-        String[] slots = new String[3];
-        for (int i = 0; i < 3; i++)
-            slots[i] = "Ranura " + (i + 1) + (stateFile(i + 1).exists() ? " ●" : " (vacía)");
-        new AlertDialog.Builder(this)
-                .setTitle(save ? "Guardar estado" : "Cargar estado")
-                .setItems(slots, (d, w) -> {
-                    if (save && stateFile(w + 1).exists()) {
-                        new AlertDialog.Builder(this)
-                                .setTitle("Ranura " + (w + 1) + " ocupada")
-                                .setMessage("Ya hay un estado guardado ahí. "
-                                        + "¿Reemplazarlo por el momento actual?")
-                                .setPositiveButton("Reemplazar", (dd, ww) -> {
-                                    saveSlot(w + 1); paused = wasPaused;
-                                })
-                                .setNegativeButton("Cancelar", (dd, ww) -> paused = wasPaused)
-                                .setOnCancelListener(dd -> paused = wasPaused)
-                                .show();
-                        return;
-                    }
-                    if (save) {
-                        saveSlot(w + 1);
-                    } else {
-                        byte[] data = readFully(stateFile(w + 1));
-                        if (data == null) { toast("Ranura vacía o no válida"); }
-                        else {
-                            boolean loaded;
-                            synchronized (coreLock) {
-                                loaded = Native.unserialize(data);
-                                if (loaded) rewindStates.clear();
-                            }
-                            toast(loaded ? "Estado cargado" : "No se pudo cargar");
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(8));
+        scroll.addView(box);
+        AlertDialog[] dialogRef = new AlertDialog[1];
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                "dd/MM/yyyy HH:mm", java.util.Locale.ROOT);
+        for (int slot = 1; slot <= 10; slot++) {
+            final int chosen = slot;
+            File f = stateFile(slot);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(4), 0, dp(4));
+            ImageView thumb = new ImageView(this);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setBackgroundColor(0xFF222222);
+            File tf = stateThumbFile(slot);
+            if (tf.exists()) {
+                Bitmap b = BitmapFactory.decodeFile(tf.getAbsolutePath());
+                if (b != null) thumb.setImageBitmap(b);
+            }
+            row.addView(thumb, new LinearLayout.LayoutParams(dp(72), dp(48)));
+            Button b = new Button(this);
+            b.setAllCaps(false);
+            b.setMinHeight(dp(52));
+            b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            b.setText("Ranura " + slot + (f.exists()
+                    ? " · " + fmt.format(new java.util.Date(f.lastModified()))
+                    : " · vacía"));
+            b.setOnClickListener(v -> {
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+                if (save && stateFile(chosen).exists()) {
+                    new AlertDialog.Builder(this)
+                            .setTitle("Ranura " + chosen + " ocupada")
+                            .setMessage("Ya hay un estado guardado ahí. ¿Reemplazarlo por el momento actual?")
+                            .setPositiveButton("Reemplazar", (dd, ww) -> {
+                                saveSlot(chosen); paused = wasPaused;
+                            })
+                            .setNegativeButton("Cancelar", (dd, ww) -> paused = wasPaused)
+                            .setOnCancelListener(dd -> paused = wasPaused)
+                            .show();
+                    return;
+                }
+                if (save) {
+                    saveSlot(chosen);
+                } else {
+                    byte[] data = readFully(stateFile(chosen));
+                    if (data == null) { toast("Ranura vacía o no válida"); }
+                    else {
+                        boolean loaded;
+                        synchronized (coreLock) {
+                            loaded = Native.unserialize(data);
+                            if (loaded) rewindStates.clear();
                         }
+                        toast(loaded ? "Estado cargado" : "No se pudo cargar");
                     }
+                }
+                paused = wasPaused;
+            });
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            blp.leftMargin = dp(10);
+            row.addView(b, blp);
+            if (!save && f.exists()) {
+                Button del = new Button(this);
+                del.setText("🗑");
+                del.setContentDescription("Borrar ranura " + slot);
+                del.setMinWidth(dp(48)); del.setMinHeight(dp(48));
+                del.setOnClickListener(v -> {
+                    stateFile(chosen).delete();
+                    stateThumbFile(chosen).delete();
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
+                    toast("Ranura " + chosen + " borrada");
                     paused = wasPaused;
-                })
+                });
+                row.addView(del);
+            }
+            box.addView(row);
+        }
+        dialogRef[0] = new AlertDialog.Builder(this)
+                .setTitle(save ? "Guardar estado (10 ranuras)" : "Cargar estado (10 ranuras)")
+                .setView(scroll)
+                .setNegativeButton("Cancelar", (d, w) -> paused = wasPaused)
                 .setOnCancelListener(d -> paused = wasPaused)
                 .show();
     }
@@ -1070,9 +1253,78 @@ public class EmulatorActivity extends Activity {
     private void saveSlot(int slot) {
         byte[] data;
         synchronized (coreLock) { data = Native.serialize(); }
-        if (data != null && writeAtomic(stateFile(slot), data))
+        boolean ok = data != null && writeAtomic(stateFile(slot), data);
+        if (ok) {
+            // Foto de la ranura para reconocerla al cargar.
+            Bitmap shot;
+            synchronized (bitmapLock) {
+                shot = bitmap == null ? null : bitmap.copy(Bitmap.Config.ARGB_8888, false);
+            }
+            if (shot != null) {
+                try (FileOutputStream out = new FileOutputStream(stateThumbFile(slot))) {
+                    shot.compress(Bitmap.CompressFormat.PNG, 100, out);
+                } catch (Exception ignored) {}
+                shot.recycle();
+            }
             toast("Estado guardado en ranura " + slot);
-        else toast("No se pudo guardar el estado");
+        } else toast("No se pudo guardar el estado");
+    }
+
+    private static final String[] PAD_ACTIONS = {"A", "B", "L", "R", "SELECT", "START", "Arriba", "Abajo", "Izquierda", "Derecha"};
+    private static final int[] PAD_DEFAULTS = {KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B,
+            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_SELECT,
+            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT};
+    private static final int[] PAD_NATIVE = {Native.A, Native.B, Native.L, Native.R,
+            Native.SELECT, Native.START, Native.UP, Native.DOWN, Native.LEFT, Native.RIGHT};
+
+    private void showGamepadRemap(boolean wasPaused) {
+        String[] labels = new String[PAD_ACTIONS.length + 1];
+        for (int i = 0; i < PAD_ACTIONS.length; i++) {
+            int key = prefs.gamepadKey(PAD_ACTIONS[i], PAD_DEFAULTS[i]);
+            if (key < 0) key = PAD_DEFAULTS[i];
+            labels[i] = PAD_ACTIONS[i] + "  ←  " + KeyEvent.keyCodeToString(key);
+        }
+        labels[PAD_ACTIONS.length] = "↺ Restablecer mando";
+        new AlertDialog.Builder(this)
+                .setTitle("Remapear mando: elige acción y pulsa el botón")
+                .setItems(labels, (d, w) -> {
+                    if (w == PAD_ACTIONS.length) {
+                        for (String a : PAD_ACTIONS) prefs.set("pad:" + a, -1);
+                        // -1 = usar el de fábrica (gamepadButton lo interpreta así)
+                        toast("Mando restablecido");
+                        paused = wasPaused;
+                        return;
+                    }
+                    remapAction = PAD_ACTIONS[w];
+                    toast("Pulsa ahora el botón del mando para " + remapAction);
+                    paused = true;
+                })
+                .setNegativeButton("Cancelar", (d, w) -> paused = wasPaused)
+                .setOnCancelListener(d -> paused = wasPaused)
+                .show();
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_CAMERA_IMAGE || res != RESULT_OK || data == null || data.getData() == null)
+            return;
+        Uri uri = data.getData();
+        new Thread(() -> {
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                Bitmap bmp = BitmapFactory.decodeStream(in);
+                if (bmp == null) { toast("No se pudo usar esa imagen"); return; }
+                Bitmap scaled = Bitmap.createScaledBitmap(bmp, 160, 144, true);
+                int[] pixels = new int[160 * 144];
+                scaled.getPixels(pixels, 0, 160, 0, 0, 160, 144);
+                Native.setCameraFrame(pixels, 160, 144);
+                if (scaled != bmp) scaled.recycle();
+                bmp.recycle();
+                toast("Imagen lista para Game Boy Camera");
+            } catch (Exception e) {
+                toast("No se pudo usar esa imagen");
+            }
+        }).start();
     }
 
     private void toast(String msg) {
@@ -1083,6 +1335,10 @@ public class EmulatorActivity extends Activity {
     }
 
     private int gamepadButton(int keyCode) {
+        for (int i = 0; i < PAD_ACTIONS.length; i++) {
+            int mapped = prefs.gamepadKey(PAD_ACTIONS[i], PAD_DEFAULTS[i]);
+            if (mapped == keyCode) return PAD_NATIVE[i];
+        }
         switch (keyCode) {
             case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_DPAD_CENTER: return Native.A;
             case KeyEvent.KEYCODE_BUTTON_B: return Native.B;
@@ -1101,6 +1357,15 @@ public class EmulatorActivity extends Activity {
     }
 
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (remapAction != null) {
+            if (keyCode != KeyEvent.KEYCODE_BACK) {
+                prefs.set("pad:" + remapAction, keyCode);
+                toast(remapAction + " ← " + KeyEvent.keyCodeToString(keyCode));
+            }
+            remapAction = null;
+            paused = false;
+            return true;
+        }
         if (keyCode == KeyEvent.KEYCODE_BACK && controls != null && controls.editMode) {
             controls.setEditMode(false);
             paused = false;
@@ -1147,6 +1412,7 @@ public class EmulatorActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         lifecyclePaused = false;
+        startSensors();
         if (sessionStartMs <= 0) sessionStartMs = System.currentTimeMillis();
         if (audio != null) try { audio.play(); } catch (Exception ignored) {}
         hideSystemUi();
@@ -1157,6 +1423,7 @@ public class EmulatorActivity extends Activity {
         // En segundo plano el juego se pausa de verdad (antes seguía corriendo
         // y sonando, gastando batería) y se guarda partida + estado automático.
         lifecyclePaused = true;
+        stopSensors();
         if (controls != null) controls.releaseAll();
         if (audio != null) try { audio.pause(); } catch (Exception ignored) {}
         accumulateSession();

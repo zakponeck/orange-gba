@@ -35,8 +35,8 @@ struct retro_variable { const char* key; const char* value; };
 #define RETRO_ENVIRONMENT_SET_AUDIO_CALLBACK 22
 #define RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE 23
 #define RETRO_ENVIRONMENT_GET_INPUT_DEVICE_CAPABILITIES 24
-#define RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE 25
-#define RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE 26
+#define RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE (25 | 0x10000)
+#define RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE (26 | 0x10000)
 #define RETRO_ENVIRONMENT_GET_LOG_INTERFACE 27
 #define RETRO_ENVIRONMENT_GET_PERF_INTERFACE 28
 #define RETRO_ENVIRONMENT_GET_LOCATION_INTERFACE 29
@@ -126,6 +126,58 @@ static volatile int buttons[16];
 static char system_dir[1024] = "";
 static char save_dir[1024] = "";
 static char gb_model[64] = "Autodetect";
+// Opciones del núcleo fijadas desde Java (paleta GB, color, solar...).
+#define MAX_CORE_OPTIONS 16
+static char opt_keys[MAX_CORE_OPTIONS][64];
+static char opt_values[MAX_CORE_OPTIONS][128];
+static int opt_count = 0;
+static volatile bool vars_updated = true;
+// Sensores del teléfono (ids libretro: 0-2 acelerómetro, 3-5 giroscopio, 6 luz)
+static volatile float sensor_values[7] = {0};
+static volatile bool sensors_enabled = true;
+static volatile float rumble_level = 0;
+// Imagen del usuario como fuente Game Boy Camera
+static uint32_t* camera_frame = NULL;
+static unsigned camera_w = 0, camera_h = 0;
+static bool camera_started = false;
+typedef bool (*retro_set_sensor_state_t)(unsigned, int, unsigned);
+typedef float (*retro_sensor_get_input_t)(unsigned, unsigned);
+struct retro_sensor_interface { retro_set_sensor_state_t set_sensor_state; retro_sensor_get_input_t get_sensor_input; };
+typedef bool (*retro_rumble_set_state_t)(unsigned, int, uint16_t);
+struct retro_rumble_interface { retro_rumble_set_state_t set_rumble_state; };
+typedef bool (*retro_camera_start_t)(void);
+typedef void (*retro_camera_stop_t)(void);
+typedef void (*retro_camera_frame_raw_t)(const uint32_t*, unsigned, unsigned, size_t);
+struct retro_camera_callback {
+    uint64_t caps; unsigned width; unsigned height;
+    retro_camera_start_t start; retro_camera_stop_t stop;
+    retro_camera_frame_raw_t frame_raw_framebuffer;
+    void* frame_opengl_texture; void* initialized; void* deinitialized;
+};
+static retro_camera_frame_raw_t camera_core_frame = NULL;
+static unsigned camera_req_w = 0, camera_req_h = 0;
+static bool sensor_set_state(unsigned port, int action, unsigned rate) {
+    (void)port; (void)rate;
+    // Acciones pares = activar, impares = desactivar (libretro).
+    return sensors_enabled && (action % 2 == 0);
+}
+static float sensor_get_input(unsigned port, unsigned id) {
+    (void)port;
+    if (!sensors_enabled || id > 6) return 0;
+    return sensor_values[id];
+}
+static bool rumble_set_state(unsigned port, int effect, uint16_t strength) {
+    (void)port; (void)effect;
+    rumble_level = strength / 65535.0f;
+    return true;
+}
+static bool camera_start(void) {
+    camera_started = true;
+    if (camera_core_frame && camera_frame && camera_w && camera_h)
+        camera_core_frame(camera_frame, camera_w, camera_h, camera_w * sizeof(uint32_t));
+    return true;
+}
+static void camera_stop(void) { camera_started = false; }
 
 // Audio ring buffer (estéreo int16)
 #define AUDIO_CAP (65536 * 2)
@@ -150,10 +202,36 @@ static bool env_cb(unsigned cmd, void* data) {
             if (var->key && strcmp(var->key, "mgba_gb_model") == 0) {
                 var->value = gb_model; return true;
             }
+            if (var->key) {
+                for (int i = 0; i < opt_count; i++) {
+                    if (strcmp(var->key, opt_keys[i]) == 0) {
+                        var->value = opt_values[i]; return true;
+                    }
+                }
+            }
             var->value = NULL; return false;
         }
         case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
-            *(bool*)data = false; return true;
+            *(bool*)data = vars_updated; vars_updated = false; return true;
+        case RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE: {
+            struct retro_sensor_interface* iface = (struct retro_sensor_interface*)data;
+            iface->set_sensor_state = sensor_set_state;
+            iface->get_sensor_input = sensor_get_input;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE: {
+            struct retro_rumble_interface* iface = (struct retro_rumble_interface*)data;
+            iface->set_rumble_state = rumble_set_state;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_CAMERA_INTERFACE: {
+            struct retro_camera_callback* cb = (struct retro_camera_callback*)data;
+            camera_core_frame = cb->frame_raw_framebuffer;
+            camera_req_w = cb->width; camera_req_h = cb->height;
+            cb->start = camera_start;
+            cb->stop = camera_stop;
+            return true;
+        }
         case RETRO_ENVIRONMENT_GET_CAN_DUPE:
             *(bool*)data = true; return true;
         case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
@@ -268,6 +346,63 @@ Java_com_zakponeck_orangegba_Native_setGbModel(JNIEnv* env, jclass clazz, jstrin
         gb_model[sizeof(gb_model) - 1] = '\0';
         (*env)->ReleaseStringUTFChars(env, model, text);
     }
+}
+
+JNIEXPORT void JNICALL
+Java_com_zakponeck_orangegba_Native_setCoreOption(JNIEnv* env, jclass clazz, jstring key, jstring value) {
+    (void)clazz;
+    if (!key || !value) return;
+    const char* k = (*env)->GetStringUTFChars(env, key, NULL);
+    const char* v = (*env)->GetStringUTFChars(env, value, NULL);
+    if (k && v) {
+        int idx = -1;
+        for (int i = 0; i < opt_count; i++) if (strcmp(opt_keys[i], k) == 0) idx = i;
+        if (idx < 0 && opt_count < MAX_CORE_OPTIONS) idx = opt_count++;
+        if (idx >= 0) {
+            strncpy(opt_keys[idx], k, sizeof(opt_keys[idx]) - 1);
+            opt_keys[idx][sizeof(opt_keys[idx]) - 1] = '\0';
+            strncpy(opt_values[idx], v, sizeof(opt_values[idx]) - 1);
+            opt_values[idx][sizeof(opt_values[idx]) - 1] = '\0';
+            vars_updated = true;
+        }
+    }
+    if (k) (*env)->ReleaseStringUTFChars(env, key, k);
+    if (v) (*env)->ReleaseStringUTFChars(env, value, v);
+}
+
+JNIEXPORT void JNICALL
+Java_com_zakponeck_orangegba_Native_setSensorValue(JNIEnv* env, jclass clazz, jint id, jfloat value) {
+    (void)env; (void)clazz;
+    if (id >= 0 && id <= 6) sensor_values[id] = value;
+}
+
+JNIEXPORT void JNICALL
+Java_com_zakponeck_orangegba_Native_setSensorsEnabled(JNIEnv* env, jclass clazz, jboolean enabled) {
+    (void)env; (void)clazz;
+    sensors_enabled = enabled == JNI_TRUE;
+    if (!sensors_enabled) memset((void*)sensor_values, 0, sizeof(sensor_values));
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_zakponeck_orangegba_Native_rumbleLevel(JNIEnv* env, jclass clazz) {
+    (void)env; (void)clazz;
+    return rumble_level;
+}
+
+JNIEXPORT void JNICALL
+Java_com_zakponeck_orangegba_Native_setCameraFrame(JNIEnv* env, jclass clazz, jintArray argb, jint width, jint height) {
+    (void)clazz;
+    if (!argb || width <= 0 || height <= 0 || width > 1024 || height > 1024) return;
+    jsize len = (*env)->GetArrayLength(env, argb);
+    if (len < width * height) return;
+    uint32_t* next = malloc((size_t)width * height * sizeof(uint32_t));
+    if (!next) return;
+    (*env)->GetIntArrayRegion(env, argb, 0, width * height, (jint*)next);
+    free(camera_frame);
+    camera_frame = next; camera_w = (unsigned)width; camera_h = (unsigned)height;
+    if (camera_started && camera_core_frame)
+        camera_core_frame(camera_frame, camera_w, camera_h, camera_w * sizeof(uint32_t));
+    (void)camera_req_w; (void)camera_req_h;
 }
 
 JNIEXPORT jboolean JNICALL
