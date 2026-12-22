@@ -63,6 +63,7 @@ import java.util.UUID;
 public class WifiActivity extends Activity {
     private static final int TCP_PORT = 47620;
     private static final int DISCOVERY_PORT = 47621;
+    private static final int UDP_PORT = 47622;
     private static final int MAGIC = 0x4F474257; // "OGBW"
     private static final int DELAY = 6; // cuadros de retardo de entrada (~100 ms)
     private static final int RING = 8192;
@@ -128,8 +129,10 @@ public class WifiActivity extends Activity {
         if (rom == null) { finish(); return; }
         ownRom = new File(rom);
         showLobby();
+        String peerIp = getIntent().getStringExtra("peerIp");
         if (bluetooth) startBluetoothFlow();
         else if (host) startHost();
+        else if (peerIp != null && peerIp.matches("\\d{1,3}(\\.\\d{1,3}){3}")) connectTo(peerIp);
         else startDiscovery();
     }
 
@@ -175,7 +178,7 @@ public class WifiActivity extends Activity {
             status.setText("Tu juego: " + ownRom.getName()
                     + "\nEsperando al otro teléfono en la misma red WiFi…"
                     + "\nTu IP: " + ownIp()
-                    + "\n\nEn el otro teléfono: Multijugador → WiFi → Unirse, elige tu juego y toca esta partida (o escribe la IP).");
+                    + "\n\nEn el otro teléfono: Multijugador → WiFi → Unirse, elige tu juego y toca esta partida (o escribe la IP)." + (getIntent().getBooleanExtra("netplay", false) ? "\n🌐 Netplay internet: reenvía TCP 47620 y UDP 47622 o usa VPN/Tailscale." : ""));
         } else {
             status.setText("Tu juego: " + ownRom.getName()
                     + "\nBuscando partidas en la red WiFi…");
@@ -569,7 +572,7 @@ public class WifiActivity extends Activity {
             if (keepOpen) {
                 btIn = in; btOut = out;
             } else {
-                udp = new DatagramSocket();
+                try { udp = new DatagramSocket(UDP_PORT); } catch (Exception e) { udp = new DatagramSocket(); }
                 out.writeInt(udp.getLocalPort()); out.flush();
                 peerUdpPort = in.readInt();
             }

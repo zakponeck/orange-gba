@@ -30,7 +30,7 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.zip.*;
 
-/** Segunda ronda: biblioteca pro, parches, notas, sync, accesibilidad y límites honestos. */
+/** Tercera ronda: biblioteca pro, parches, notas, sync, accesibilidad y límites honestos. */
 public class ExtrasActivity extends Activity {
     private static final int REQ_PATCH=11, REQ_GUIDE=12, REQ_SYNC_FOLDER=13;
     private Prefs prefs; private File romDir, romFile; private LinearLayout box;
@@ -61,11 +61,12 @@ public class ExtrasActivity extends Activity {
 
     private void build(){
         box.removeAllViews();
-        title("🧩 Segunda ronda",24);
+        title("🧩 Tercera ronda",24);
         text(romFile==null?"Biblioteca, sincronización, skins, accesibilidad y extras.":"Juego: "+romFile.getName());
         status=text("");
         if(romFile!=null) gameSection();
-        librarySection(); syncSection(); lookSection(); accessSection(); raSection(); limitsSection();
+        if(romFile!=null) thirdGameSection();
+        netplaySection(); librarySection(); syncSection(); lookSection(); accessSection(); performanceSection(); raSection(); limitsSection();
     }
     private void gameSection(){
         title("🎮 Este juego",19);
@@ -83,6 +84,104 @@ public class ExtrasActivity extends Activity {
         button("↺ Temporizador a 0",v->{timerRunning=false;timerAccum=0;timerView.setText("⏱ Temporizador: 00:00");});
         button("🧩 Aplicar parche IPS / UPS / BPS (crea ROM nueva)",v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,REQ_PATCH);});
         saveEditor();
+    }
+
+    private void thirdGameSection(){
+        title("🚀 Tercera ronda · este juego",19);
+        // Checklist / guía interactiva offline
+        text("✅ Checklist offline: escribe una tarea por línea; marca con [x] al completar.");
+        EditText checklist=input("Ej. [ ] Primer gimnasio\n[x] Conseguir bicicleta",prefs.texto("check:"+romFile.getName(),""),true);
+        button("✅ Guardar checklist",v->{prefs.set("check:"+romFile.getName(),checklist.getText().toString());int done=0,total=0;for(String l:checklist.getText().toString().split("\n")){if(l.trim().isEmpty())continue;total++;if(l.trim().toLowerCase(Locale.ROOT).startsWith("[x]"))done++;}status.setText("✅ Checklist: "+done+"/"+total+" completado");});
+        // ROM hack metadata
+        EditText hackBase=input("ROM hack: juego base (ej. Pokémon Esmeralda)",prefs.texto("hackBase:"+romFile.getName(),""),false);
+        EditText hackVer=input("Versión del hack / compatibilidad",prefs.texto("hackVer:"+romFile.getName(),""),false);
+        button("🧬 Guardar datos de ROM hack",v->{prefs.set("hackBase:"+romFile.getName(),hackBase.getText().toString().trim());prefs.set("hackVer:"+romFile.getName(),hackVer.getText().toString().trim());toast("Datos de hack guardados");});
+        button("🧬 Ver ROM hacks marcados",v->{StringBuilder sb=new StringBuilder();for(File f:roms()){String b=prefs.texto("hackBase:"+f.getName(),"");if(!b.isEmpty())sb.append("• ").append(f.getName()).append(" ← ").append(b).append(" ").append(prefs.texto("hackVer:"+f.getName(),"")).append("\n");}status.setText(sb.length()==0?"Sin hacks marcados todavía.":sb.toString());});
+        pokemonSection();
+        translatorSection();
+    }
+    private void pokemonSection(){
+        title("⚡ Editor Pokémon seguro (Gen 3)",19);
+        text("Valida secciones y checksum de partidas Pokémon GBA de 128 KB. Reparar crea respaldo fechado antes. No edita equipo/cajas a ciegas: eso puede corromper si el hack cambia offsets.");
+        button("⚡ Validar checksum Pokémon Gen 3",v->status.setText(pokemonReport(false)));
+        button("🛠 Reparar checksum con respaldo",v->new AlertDialog.Builder(this).setTitle("Reparar checksum").setMessage("Se crea respaldo fechado y se recalculan checksums de secciones Gen 3.").setPositiveButton("Reparar",(d,w)->status.setText(pokemonReport(true))).setNegativeButton("Cancelar",null).show());
+    }
+    private String pokemonReport(boolean repair){
+        try{
+            File sav=new File(new File(getFilesDir(),"saves"),romFile.getName()+".sav");
+            if(!sav.exists())return "⚡ No hay .sav todavía.";
+            byte[] d=readAll(new FileInputStream(sav));
+            if(d.length<131072)return "⚡ .sav de "+d.length+" bytes: no parece Pokémon Gen 3 de 128 KB.";
+            int valid=0,total=0,repaired=0;
+            for(int slot=0;slot<2;slot++){
+                int base=slot*0xE000;
+                for(int sec=0;sec<14;sec++){
+                    int off=base+sec*0x1000; if(off+0x1000>d.length)continue;
+                    int id=(d[off+0xFF4]&0xFF)|((d[off+0xFF5]&0xFF)<<8);
+                    int sig=(d[off+0xFF8]&0xFF)|((d[off+0xFF9]&0xFF)<<8)|((d[off+0xFFA]&0xFF)<<16)|((d[off+0xFFB]&0xFF)<<24);
+                    if(sig!=0x08012025||id>13)continue;
+                    total++;
+                    int sum=0; for(int i=0;i<0xF80;i+=4){int word=(d[off+i]&0xFF)|((d[off+i+1]&0xFF)<<8)|((d[off+i+2]&0xFF)<<16)|((d[off+i+3]&0xFF)<<24);sum+=word;}
+                    int calc=((sum>>16)+(sum&0xFFFF))&0xFFFF;
+                    int stored=(d[off+0xFF6]&0xFF)|((d[off+0xFF7]&0xFF)<<8);
+                    if(calc==stored)valid++;
+                    else if(repair){d[off+0xFF6]=(byte)calc;d[off+0xFF7]=(byte)(calc>>8);repaired++;valid++;}
+                }
+            }
+            if(total==0)return "⚡ No se encontraron secciones Pokémon Gen 3 válidas (firma 0x08012025).";
+            if(repair&&repaired>0){
+                File bakDir=new File(new File(getFilesDir(),"saves"),"respaldos-editor");bakDir.mkdirs();
+                File bak=new File(bakDir,romFile.getName()+".pokemon-"+System.currentTimeMillis()+".bak");
+                byte[] orig=readAll(new FileInputStream(sav));try(FileOutputStream o=new FileOutputStream(bak)){o.write(orig);}
+                File tmp=new File(sav.getAbsolutePath()+".tmp");try(FileOutputStream o=new FileOutputStream(tmp)){o.write(d);o.getFD().sync();}
+                if(!tmp.renameTo(sav)){try(FileOutputStream o=new FileOutputStream(sav)){o.write(d);}tmp.delete();}
+                return "⚡ Checksum reparado en "+repaired+" sección(es). Válidas "+valid+"/"+total+". Respaldo: "+bak.getName();
+            }
+            return "⚡ Pokémon Gen 3: secciones válidas "+valid+"/"+total+(valid==total?" ✅":" ⚠ hay checksum incorrecto");
+        }catch(Exception e){return "⚡ Error validando: "+e.getMessage();}
+    }
+    private void translatorSection(){
+        title("🌐 Traductor offline de menús",19);
+        text("Diccionario offline EN/JA → ES para palabras comunes de menús. No es OCR automático: escribe/pega el texto que ves. Sin internet.");
+        EditText src=input("Texto del juego (ej. Save Continue Options はい いいえ)","",true);
+        button("🌐 Traducir offline",v->status.setText("🌐 "+translateOffline(src.getText().toString())));
+    }
+    private String translateOffline(String s){
+        Map<String,String> m=new HashMap<>();
+        String[][] pairs={{"save","guardar"},{"load","cargar"},{"continue","continuar"},{"new game","nueva partida"},{"options","opciones"},{"yes","sí"},{"no","no"},{"cancel","cancelar"},{"back","atrás"},{"item","objeto"},{"items","objetos"},{"pokemon","Pokémon"},{"battle","batalla"},{"fight","luchar"},{"run","huir"},{"bag","mochila"},{"party","equipo"},{"map","mapa"},{"town","pueblo"},{"city","ciudad"},{"gym","gimnasio"},{"badge","medalla"},{"level","nivel"},{"health","salud"},{"attack","ataque"},{"defense","defensa"},{"speed","velocidad"},{"はい","sí"},{"いいえ","no"},{"セーブ","guardar"},{"つづきから","continuar"},{"はじめから","nueva partida"},{"どうぐ","objetos"},{"ポケモン","Pokémon"},{"たたかう","luchar"},{"にげる","huir"},{"もどる","atrás"}};
+        for(String[] p:pairs)m.put(p[0],p[1]);
+        String out=s;
+        List<String> keys=new ArrayList<>(m.keySet());keys.sort((a,b)->b.length()-a.length());
+        for(String k:keys)out=out.replaceAll("(?i)"+java.util.regex.Pattern.quote(k),m.get(k));
+        return out;
+    }
+    private void netplaySection(){
+        title("🌐 Netplay con código de sala",19);
+        text("Sala para dos teléfonos: el anfitrión comparte código con su IP; el invitado lo pega. En internet el anfitrión debe abrir/reenvi­ar TCP 47620 y UDP 47622 en su router, o usar VPN/Tailscale. Sin servidor central no hay sala pública automática.");
+        if(romFile==null){text("Abre Tercera ronda desde un juego para crear/unirte a una sala con esa ROM.");return;}
+        EditText ip=input("IP pública o VPN del anfitrión",prefs.texto("netplayIp",""),false);
+        button("🎟 Crear código de sala",v->{String host=ip.getText().toString().trim();if(!host.matches("\\d{1,3}(\\.\\d{1,3}){3}")){toast("Escribe IP válida");return;}prefs.set("netplayIp",host);String code=roomCode(host);status.setText("🎟 Código de sala: "+code+"\nCompártelo. Luego toca Crear sala.");});
+        button("🌐 Crear sala (anfitrión)",v->{Intent i=new Intent(this,WifiActivity.class);i.putExtra("host",true);i.putExtra("rom",romFile.getAbsolutePath());i.putExtra("netplay",true);startActivity(i);});
+        EditText code=input("Pega código de sala del anfitrión","",false);
+        button("🌐 Unirse con código",v->{String host=decodeRoom(code.getText().toString().trim());if(host==null){toast("Código inválido");return;}Intent i=new Intent(this,WifiActivity.class);i.putExtra("host",false);i.putExtra("rom",romFile.getAbsolutePath());i.putExtra("peerIp",host);i.putExtra("netplay",true);startActivity(i);});
+    }
+    private String roomCode(String ip){try{String[] p=ip.split("\\.");byte[] b=new byte[4];for(int i=0;i<4;i++)b[i]=(byte)Integer.parseInt(p[i]);return "OGB-"+Base64.encodeToString(b,Base64.NO_WRAP|Base64.URL_SAFE).replace("=","");}catch(Exception e){return "";}}
+    private String decodeRoom(String code){try{if(code.toUpperCase(Locale.ROOT).startsWith("OGB-"))code=code.substring(4);byte[] b=Base64.decode(code,Base64.URL_SAFE);if(b.length!=4)return null;return (b[0]&255)+"."+(b[1]&255)+"."+(b[2]&255)+"."+(b[3]&255);}catch(Exception e){return null;}}
+    private void performanceSection(){
+        title("⚡ Rendimiento / batería / audio",19);
+        String[] modes={"Equilibrado","Rendimiento","Ahorro batería"};
+        int cur=0;try{cur=Integer.parseInt(prefs.texto("rendimiento","0"));}catch(Exception ignored){}
+        final int curF=Math.max(0,Math.min(2,cur));
+        button("⚡ Perfil global: "+modes[curF],v->new AlertDialog.Builder(this).setTitle("Perfil de rendimiento").setSingleChoiceItems(modes,curF,(d,w)->{prefs.set("rendimiento",w);d.dismiss();build();}).show());
+        if(romFile!=null){
+            int pg=-1;try{pg=Integer.parseInt(prefs.texto("perf:"+romFile.getName(),"-1"));}catch(Exception ignored){}
+            final int pgF=pg;
+            button("🎮 Perfil de este juego: "+(pgF<0?"Global":modes[Math.max(0,Math.min(2,pgF))]),v->new AlertDialog.Builder(this).setTitle("Perfil por juego").setSingleChoiceItems(new String[]{"Global","Equilibrado","Rendimiento","Ahorro batería"},pgF+1,(d,w)->{prefs.set("perf:"+romFile.getName(),String.valueOf(w-1));d.dismiss();build();}).show());
+        }
+        toggle("📊 Mostrar FPS y frametime en el juego","showFps",false);
+        toggle("🔊 Audio de baja latencia (buffer corto)","audioLowLatency",false);
+        toggle("🎙 MP4 con micrófono + audio del juego","mp4Mic",false);
+        text("Ahorro batería reduce rebobinado; Rendimiento lo hace más frecuente. FPS/frametime se ven arriba en el juego si lo activas.");
     }
     private void setCounter(int d){int n=0;try{n=Integer.parseInt(prefs.texto("enc:"+romFile.getName(),"0"));}catch(Exception ignored){} n=Math.max(0,n+d);prefs.set("enc:"+romFile.getName(),String.valueOf(n));counterView.setText("👣 Encuentros: "+n);}
     private void tickTimer(){if(!timerRunning)return;long ms=timerAccum+System.currentTimeMillis()-timerStart;long s=ms/1000;timerView.setText(String.format(Locale.ROOT,"⏱ Temporizador: %02d:%02d",s/60,s%60));handler.postDelayed(this::tickTimer,500);}
@@ -120,7 +219,7 @@ public class ExtrasActivity extends Activity {
         button("🔎 Buscar duplicados exactos",v->findDuplicates());
         button("🏷 Ver etiquetas usadas",v->{
             TreeSet<String> all=new TreeSet<>();for(File f:roms())for(String t:prefs.texto("tags:"+f.getName(),"").split(","))if(!t.trim().isEmpty())all.add(t.trim());
-            status.setText(all.isEmpty()?"Sin etiquetas todavía. Abre un juego → Segunda ronda → Etiquetas.":"Etiquetas: "+String.join(", ",all));
+            status.setText(all.isEmpty()?"Sin etiquetas todavía. Abre un juego → Tercera ronda → Etiquetas.":"Etiquetas: "+String.join(", ",all));
         });
     }
     private void findDuplicates(){
@@ -152,6 +251,18 @@ public class ExtrasActivity extends Activity {
         button("☁ Bajar respaldo de WebDAV",v->{saveWebdav(url,user,pass);new AlertDialog.Builder(this).setTitle("Bajar respaldo").setMessage("Reemplazará partidas/estados/carátulas actuales con los del servidor.").setPositiveButton("Bajar", (d,w)->syncWebdav(false)).setNegativeButton("Cancelar",null).show();});
         button("📁 Sincronizar con carpeta (Drive/SMB/SD)",v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);startActivityForResult(i,REQ_SYNC_FOLDER);});
         button("📤 Compartir respaldo (Sender / otra app)",v->shareBackup());
+        button("🗂 Guardar versión local del respaldo",v->status.setText(saveLocalVersion()));
+        button("🗂 Restaurar una versión local",v->restoreLocalVersion());
+    }
+    private String saveLocalVersion(){
+        try{File dir=new File(getFilesDir(),"versiones-respaldo");dir.mkdirs();File zip=makeBackupZip();File dst=new File(dir,"orange-gba-"+System.currentTimeMillis()+".zip");try(InputStream in=new FileInputStream(zip);OutputStream o=new FileOutputStream(dst)){copy(in,o);}pruneVersions(dir);return "🗂 Versión guardada: "+dst.getName();}catch(Exception e){return "❌ Versión: "+e.getMessage();}
+    }
+    private void pruneVersions(File dir){File[] f=dir.listFiles((d,n)->n.endsWith(".zip"));if(f==null||f.length<=5)return;Arrays.sort(f,Comparator.comparingLong(File::lastModified));for(int i=0;i<f.length-5;i++)f[i].delete();}
+    private void restoreLocalVersion(){
+        File dir=new File(getFilesDir(),"versiones-respaldo");File[] f=dir.listFiles((d,n)->n.endsWith(".zip"));
+        if(f==null||f.length==0){toast("Sin versiones locales todavía");return;}
+        Arrays.sort(f,(a,b)->Long.compare(b.lastModified(),a.lastModified()));String[] names=new String[f.length];for(int i=0;i<f.length;i++)names[i]=f[i].getName();
+        new AlertDialog.Builder(this).setTitle("Restaurar versión local").setItems(names,(d,w)->new Thread(()->{try{saveLocalVersion();restoreBackupZip(f[w]);runOnUiThread(()->status.setText("✅ Versión restaurada: "+names[w]));}catch(Exception e){runOnUiThread(()->status.setText("❌ Restaurar: "+e.getMessage()));}}).start()).show();
     }
     private void saveWebdav(EditText u,EditText user,EditText p){prefs.set("webdavUrl",u.getText().toString().trim());prefs.set("webdavUser",user.getText().toString().trim());prefs.set("webdavPass",p.getText().toString());}
     private File makeBackupZip()throws Exception{
@@ -183,7 +294,7 @@ public class ExtrasActivity extends Activity {
             String user=prefs.texto("webdavUser","");if(!user.isEmpty())c.setRequestProperty("Authorization","Basic "+Base64.encodeToString((user+":"+prefs.texto("webdavPass","")).getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP));
             if(upload){File zip=makeBackupZip();c.setRequestMethod("PUT");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/zip");try(OutputStream o=c.getOutputStream();InputStream in=new FileInputStream(zip)){copy(in,o);}}
             int code=c.getResponseCode();if(code<200||code>=300)throw new Exception("HTTP "+code);
-            if(!upload){File tmp=new File(getCacheDir(),"webdav-bajada.zip");try(InputStream in=c.getInputStream();FileOutputStream o=new FileOutputStream(tmp)){copy(in,o);}restoreBackupZip(tmp);}
+            if(!upload){File tmp=new File(getCacheDir(),"webdav-bajada.zip");try(InputStream in=c.getInputStream();FileOutputStream o=new FileOutputStream(tmp)){copy(in,o);}saveLocalVersion();restoreBackupZip(tmp);}
             runOnUiThread(()->status.setText(upload?"✅ Respaldo subido a WebDAV":"✅ Respaldo bajado y restaurado"));
         }catch(Exception e){runOnUiThread(()->status.setText("❌ WebDAV: "+e.getMessage()));}}).start();
     }
@@ -231,17 +342,18 @@ public class ExtrasActivity extends Activity {
     }
     private void raSection(){
         title("🏆 RetroAchievements",19);
-        text("Consulta tu perfil con tu usuario y clave API gratuita de retroachievements.org. Desbloquear logros dentro del juego aún no: el núcleo libretro usado no trae rcheevos; no te lo vendo como hecho.");
+        text("Consulta perfil y logros recientes con usuario/clave API gratuita. Modo hardcore queda marcado para cuando el núcleo traiga rcheevos; desbloqueo dentro del juego aún no, no te lo vendo como hecho.");
+        toggle("🏆 Modo hardcore RetroAchievements (preferencia)","raHardcore",false);
         EditText user=input("Usuario RetroAchievements",prefs.texto("raUser",""),false);
         EditText key=input("Clave API RetroAchievements",prefs.texto("raKey",""),false);key.setInputType(0x81);
-        button("🏆 Consultar mi perfil",v->{
+        button("🏆 Consultar perfil y logros recientes",v->{
             prefs.set("raUser",user.getText().toString().trim());prefs.set("raKey",key.getText().toString().trim());
             if(user.getText().toString().trim().isEmpty()||key.getText().toString().trim().isEmpty()){toast("Pon usuario y clave API");return;}
             status.setText("Consultando RetroAchievements…");
             new Thread(()->{try{
                 String u=URLEncoder.encode(user.getText().toString().trim(),"UTF-8");
                 String k=URLEncoder.encode(key.getText().toString().trim(),"UTF-8");
-                URL url=new URL("https://retroachievements.org/API/API_GetUserSummary.php?z="+u+"&y="+k+"&u="+u+"&g=0&a=0");
+                URL url=new URL("https://retroachievements.org/API/API_GetUserRecentAchievements.php?z="+u+"&y="+k+"&u="+u+"&g=0&a=0");
                 HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setConnectTimeout(15000);c.setReadTimeout(20000);
                 String body=new String(readAll(c.getInputStream()),StandardCharsets.UTF_8);
                 runOnUiThread(()->status.setText("🏆 Perfil RA: "+body.substring(0,Math.min(600,body.length()))));
@@ -250,11 +362,11 @@ public class ExtrasActivity extends Activity {
     }
     private void limitsSection(){
         title("ℹ Límites honestos de esta ronda",19);
-        text("• Link 3-4 jugadores: el puente lockstep actual une 2 instancias; 3-4 exige reescribir el multijugador nativo y probarlo con 3-4 teléfonos. Sigue link 2 mismo teléfono/WiFi/Bluetooth.\n"
-            +"• Game Boy Printer, e-Reader y Lua: no expuestos por el núcleo libretro usado; haría falta núcleo mGBA directo.\n"
-            +"• RTC: sigue la hora del teléfono, sin ajuste manual en este núcleo.\n"
-            +"• RetroAchievements: perfil sí, desbloqueo en juego no todavía.\n"
-            +"• SMB directo: por carpeta del sistema; WebDAV y compartir/Sender directos sí.");
+        text("• Núcleo directo completo: no en esta ronda. Printer/e-Reader/Lua/RTC manual/link 3-4 siguen sin exponerse en el núcleo libretro usado; exigiría reemplazar el puente y probar con hardware/juegos reales.\n"
+            +"• Netplay sala: código sí; en internet requiere reenviar TCP 47620 + UDP 47622 o VPN/Tailscale. Sin servidor central no hay matchmaking público.\n"
+            +"• RetroAchievements: perfil/recientes y preferencia hardcore sí; desbloqueo en juego no todavía.\n"
+            +"• OCR: traductor offline manual sí; OCR automático de pantalla no, para no meter un modelo pesado sin probar.\n"
+            +"• Nube: WebDAV/carpeta/Sender con versiones locales sí; Drive/Dropbox/OneDrive directos requieren registro OAuth propio.");
     }
 
     @Override protected void onActivityResult(int req,int res,Intent data){
@@ -299,7 +411,7 @@ public class ExtrasActivity extends Activity {
                 }
                 if(found==null)throw new Exception("no hay orange-gba-respaldo.zip en la carpeta");
                 File tmp=new File(getCacheDir(),"carpeta-bajada.zip");try(InputStream in=getContentResolver().openInputStream(found);FileOutputStream o=new FileOutputStream(tmp)){copy(in,o);}
-                restoreBackupZip(tmp);
+                saveLocalVersion();restoreBackupZip(tmp);
             }
             runOnUiThread(()->status.setText(upload?"✅ Respaldo subido a la carpeta":"✅ Respaldo bajado de la carpeta"));
         }catch(Exception e){runOnUiThread(()->status.setText("❌ Carpeta: "+e.getMessage()));}}).start();

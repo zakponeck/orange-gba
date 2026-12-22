@@ -8,7 +8,8 @@ import android.media.MediaMuxer;
 
 import java.io.File;
 import java.nio.ByteBuffer;
-import java.util.List;
+import java.util.*;
+import android.media.MediaFormat;
 
 /** Codificador MP4 (H.264) mínimo para grabaciones cortas del juego. Código propio. */
 public class Mp4Encoder {
@@ -70,6 +71,55 @@ public class Mp4Encoder {
         }
     }
 
+
+    private static class Sample { byte[] data; long pts; int flags; boolean audio; Sample(byte[] d,long p,int f,boolean a){data=d;pts=p;flags=f;audio=a;} }
+    public static boolean encodeWithAudio(List<Bitmap> frames,int fps,byte[] pcmStereo,int sampleRate,File out){
+        if(pcmStereo==null||pcmStereo.length<4096) return encode(frames,fps,out);
+        int w=Math.max(16,(frames.get(0).getWidth()/2)*2), h=Math.max(16,(frames.get(0).getHeight()/2)*2);
+        MediaCodec vcodec=null, acodec=null; MediaMuxer muxer=null;
+        try{
+            MediaFormat vfmt=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,w,h);
+            vfmt.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+            vfmt.setInteger(MediaFormat.KEY_BIT_RATE,900_000);vfmt.setInteger(MediaFormat.KEY_FRAME_RATE,fps);vfmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);
+            vcodec=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);vcodec.configure(vfmt,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);vcodec.start();
+            MediaFormat afmt=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,sampleRate,2);
+            afmt.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+            afmt.setInteger(MediaFormat.KEY_BIT_RATE,128_000);afmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,16384);
+            acodec=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);acodec.configure(afmt,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);acodec.start();
+            List<Sample> samples=new ArrayList<>(); MediaFormat vOut=null,aOut=null;
+            long frameUs=1_000_000L/Math.max(1,fps);
+            for(int i=0;i<=frames.size();i++){
+                int idx=vcodec.dequeueInputBuffer(10_000);
+                if(idx>=0){ByteBuffer in=vcodec.getInputBuffer(idx);if(i<frames.size()){byte[] yuv=toYuv420(frames.get(i),w,h);in.clear();in.put(yuv);vcodec.queueInputBuffer(idx,0,yuv.length,i*frameUs,0);}else vcodec.queueInputBuffer(idx,0,0,i*frameUs,MediaCodec.BUFFER_FLAG_END_OF_STREAM);}
+                MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();int o;
+                while((o=vcodec.dequeueOutputBuffer(info,10_000))>=0||o==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){
+                    if(o==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){vOut=vcodec.getOutputFormat();continue;}
+                    if(info.size>0&&(info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0){ByteBuffer b=vcodec.getOutputBuffer(o);byte[] d=new byte[info.size];b.position(info.offset);b.limit(info.offset+info.size);b.get(d);samples.add(new Sample(d,info.presentationTimeUs,info.flags,false));}
+                    boolean eos=(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;vcodec.releaseOutputBuffer(o,false);if(eos)break;
+                }
+            }
+            int pos=0; boolean aEos=false;
+            while(!aEos){
+                int idx=acodec.dequeueInputBuffer(10_000);
+                if(idx>=0){ByteBuffer in=acodec.getInputBuffer(idx);in.clear();int chunk=Math.min(4096,pcmStereo.length-pos);
+                    if(chunk>0){in.put(pcmStereo,pos,chunk);long pts=(pos/4)*1_000_000L/sampleRate;acodec.queueInputBuffer(idx,0,chunk,pts,0);pos+=chunk;}
+                    else acodec.queueInputBuffer(idx,0,0,(pcmStereo.length/4)*1_000_000L/sampleRate,MediaCodec.BUFFER_FLAG_END_OF_STREAM);}
+                MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();int o;
+                while((o=acodec.dequeueOutputBuffer(info,10_000))>=0||o==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){
+                    if(o==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){aOut=acodec.getOutputFormat();continue;}
+                    if(info.size>0&&(info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0){ByteBuffer b=acodec.getOutputBuffer(o);byte[] d=new byte[info.size];b.position(info.offset);b.limit(info.offset+info.size);b.get(d);samples.add(new Sample(d,info.presentationTimeUs,info.flags,true));}
+                    aEos=(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;acodec.releaseOutputBuffer(o,false);if(aEos)break;
+                }
+            }
+            if(vOut==null||aOut==null||samples.isEmpty())return false;
+            samples.sort(Comparator.comparingLong(x->x.pts));
+            muxer=new MediaMuxer(out.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            int vt=muxer.addTrack(vOut), at=muxer.addTrack(aOut);muxer.start();
+            for(Sample sm:samples){MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();info.offset=0;info.size=sm.data.length;info.presentationTimeUs=sm.pts;info.flags=sm.flags;muxer.writeSampleData(sm.audio?at:vt,ByteBuffer.wrap(sm.data),info);}
+            muxer.stop();return out.length()>0;
+        }catch(Exception e){return false;}
+        finally{try{if(vcodec!=null){vcodec.stop();vcodec.release();}}catch(Exception ignored){}try{if(acodec!=null){acodec.stop();acodec.release();}}catch(Exception ignored){}try{if(muxer!=null){muxer.release();}}catch(Exception ignored){}}
+    }
     private static byte[] toYuv420(Bitmap bmp, int w, int h) {
         Bitmap scaled = (bmp.getWidth() == w && bmp.getHeight() == h) ? bmp
                 : Bitmap.createScaledBitmap(bmp, w, h, false);

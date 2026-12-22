@@ -29,6 +29,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Toast;
+import android.widget.TextView;
 import android.view.KeyEvent;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
@@ -92,6 +93,13 @@ public class EmulatorActivity extends Activity {
     private volatile boolean recordingMp4 = false;
     private final java.util.List<Bitmap> recordFrames = new java.util.ArrayList<>();
     private long lastRecordMs = 0;
+    private TextView fpsView;
+    private long fpsWindowStart = System.nanoTime(), fpsFrames = 0;
+    private double frametimeMs = 16.7;
+    private final java.io.ByteArrayOutputStream recordGamePcm = new java.io.ByteArrayOutputStream();
+    private final java.io.ByteArrayOutputStream recordMicPcm = new java.io.ByteArrayOutputStream();
+    private volatile boolean micRecording = false;
+    private android.media.AudioRecord micRecord;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -139,7 +147,7 @@ public class EmulatorActivity extends Activity {
             @Override protected void onDraw(Canvas canvas) {
                 int filter = prefs.filtroPantalla();
                 if (filter >= 6) {
-                    // Shaders segunda ronda: CRT suave / LCD rejilla / scanlines
+                    // Shaders tercera ronda: CRT suave / LCD rejilla / scanlines
                     int step = Math.max(3, dp(filter == 7 ? 2 : 3));
                     linePaint.setColor(filter == 8 ? 0x44000000 : 0x2A000000);
                     for (int y = 0; y < getHeight(); y += step) canvas.drawRect(0, y, getWidth(), y + 1, linePaint);
@@ -188,6 +196,14 @@ public class EmulatorActivity extends Activity {
         tlp.gravity = Gravity.TOP;
         root.addView(top, tlp);
 
+        fpsView = new TextView(this);
+        fpsView.setTextColor(Color.WHITE); fpsView.setTextSize(13);
+        fpsView.setBackgroundColor(0x66000000); fpsView.setPadding(dp(8), dp(4), dp(8), dp(4));
+        fpsView.setVisibility(prefs.opcion("showFps", false) ? View.VISIBLE : View.GONE);
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.gravity = Gravity.TOP | Gravity.LEFT; flp.leftMargin = dp(8); flp.topMargin = dp(8);
+        root.addView(fpsView, flp);
         rootView = root;
         setContentView(root);
         root.post(this::relayoutScreen);
@@ -294,7 +310,7 @@ public class EmulatorActivity extends Activity {
             byte[] data = readFully(saveFile);
             if (data != null && data.length > 0) Native.setSaveRam(data);
         }
-        cachedRendimiento = prefs.rendimiento();
+        cachedRendimiento = rendimientoActual();
         applyCheats();
         coreReady = true;
         // Carga automática: continuar justo donde se quedó al salir/cerrar.
@@ -307,6 +323,10 @@ public class EmulatorActivity extends Activity {
         emuThread.start();
     }
 
+    private int rendimientoActual() {
+        try { int pg = Integer.parseInt(prefs.texto("perf:" + romFile.getName(), "-1")); if (pg >= 0) return Math.max(0, Math.min(2, pg)); } catch (Exception ignored) {}
+        return prefs.rendimiento();
+    }
     private void applyCoreOptions() {
         Native.setCoreOption("mgba_gb_colors", Prefs.PALETAS_GB[prefs.paletaGb()]);
         Native.setCoreOption("mgba_color_correction", Prefs.CORRECCION_COLOR[prefs.correccionColor()]);
@@ -379,7 +399,8 @@ public class EmulatorActivity extends Activity {
                         .setSampleRate(rate)
                         .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(Math.max(minBuf, rate / 5))
+                .setBufferSizeInBytes(prefs.opcion("audioLowLatency", false) ? Math.max(minBuf, rate / 20) : Math.max(minBuf, rate / 5))
+                .setPerformanceMode(prefs.opcion("audioLowLatency", false) ? AudioTrack.PERFORMANCE_MODE_LOW_LATENCY : AudioTrack.PERFORMANCE_MODE_NONE)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
         audio.play();
@@ -398,7 +419,7 @@ public class EmulatorActivity extends Activity {
             int wh;
             int audioCount = 0;
             synchronized (coreLock) {
-                if (frameCounter % 60 == 0) cachedRendimiento = prefs.rendimiento();
+                if (frameCounter % 60 == 0) cachedRendimiento = rendimientoActual();
                 int framesThisTick = speed() >= 1 ? (int) speed() : 1;
                 for (int i = 0; i < framesThisTick; i++) {
                     frameCounter++;
@@ -460,6 +481,18 @@ public class EmulatorActivity extends Activity {
                 }
             }
             if (audio != null && audioCount > 0) audio.write(audioBuf, 0, audioCount);
+            if (recording && recordingMp4 && audioCount > 0) appendGamePcm(audioBuf, audioCount);
+            fpsFrames++;
+            long fpsNow = System.nanoTime();
+            if (fpsNow - fpsWindowStart >= 500_000_000L) {
+                double fps = fpsFrames * 1_000_000_000.0 / Math.max(1, fpsNow - fpsWindowStart);
+                frametimeMs = fps > 0 ? 1000.0 / fps : 0;
+                fpsFrames = 0; fpsWindowStart = fpsNow;
+                if (fpsView != null && prefs.opcion("showFps", false)) {
+                    String label = String.format(java.util.Locale.ROOT, "%.1f FPS · %.1f ms", fps, frametimeMs);
+                    runOnUiThread(() -> { fpsView.setVisibility(View.VISIBLE); fpsView.setText(label); });
+                }
+            }
             pollRumble();
             next += (long) (frameNs / Math.min(1f, speed()));
             long sleep = next - System.nanoTime();
@@ -842,9 +875,65 @@ public class EmulatorActivity extends Activity {
     private void toggleRecordingMp4(boolean wasPaused) {
         if (recording) { finishRecording(); paused = wasPaused; return; }
         synchronized (recordFrames) { recordFrames.clear(); }
+        synchronized (recordGamePcm) { recordGamePcm.reset(); }
+        synchronized (recordMicPcm) { recordMicPcm.reset(); }
         recording = true; recordingMp4 = true; lastRecordMs = 0;
-        toast("Grabando MP4 (máx. 10 s); abre ☰ para detener");
+        if (prefs.opcion("mp4Mic", false)) startMicRecording();
+        toast(prefs.opcion("mp4Mic", false) ? "Grabando MP4 con micrófono + juego (máx. 10 s)" : "Grabando MP4 con audio del juego (máx. 10 s)");
         paused = false;
+    }
+    private void appendGamePcm(short[] buf, int count) {
+        // 65536 Hz estéreo -> 44100 Hz estéreo por vecino más cercano.
+        int frames = count / 2; int outFrames = (int) (frames * 44100L / 65536L);
+        synchronized (recordGamePcm) {
+            for (int i = 0; i < outFrames; i++) {
+                int src = Math.min(frames - 1, (int) (i * 65536L / 44100L));
+                short l = buf[src * 2], r = buf[src * 2 + 1];
+                recordGamePcm.write(l & 0xFF); recordGamePcm.write((l >> 8) & 0xFF);
+                recordGamePcm.write(r & 0xFF); recordGamePcm.write((r >> 8) & 0xFF);
+            }
+        }
+    }
+    private void startMicRecording() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 88);
+            toast("Permite micrófono para grabar tu voz; esta vez va solo audio del juego");
+            return;
+        }
+        try {
+            int min = android.media.AudioRecord.getMinBufferSize(44100, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            micRecord = new android.media.AudioRecord(android.media.MediaRecorder.AudioSource.MIC, 44100,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 8192));
+            if (micRecord.getState() != android.media.AudioRecord.STATE_INITIALIZED) { micRecord.release(); micRecord = null; return; }
+            micRecording = true; micRecord.startRecording();
+            new Thread(() -> {
+                byte[] buf = new byte[4096];
+                while (micRecording && micRecord != null) {
+                    int n = micRecord.read(buf, 0, buf.length);
+                    if (n > 0) synchronized (recordMicPcm) { recordMicPcm.write(buf, 0, n); }
+                }
+            }, "orange-mic").start();
+        } catch (Exception ignored) { micRecording = false; }
+    }
+    private void stopMicRecording() {
+        micRecording = false;
+        if (micRecord != null) { try { micRecord.stop(); } catch (Exception ignored) {} try { micRecord.release(); } catch (Exception ignored) {} micRecord = null; }
+    }
+    private byte[] mixedRecordPcm() {
+        byte[] game, mic;
+        synchronized (recordGamePcm) { game = recordGamePcm.toByteArray(); }
+        synchronized (recordMicPcm) { mic = recordMicPcm.toByteArray(); }
+        int frames = Math.max(game.length / 4, mic.length / 2);
+        byte[] out = new byte[frames * 4];
+        for (int i = 0; i < frames; i++) {
+            int gl = 0, gr = 0, m = 0;
+            if (i * 4 + 3 < game.length) { gl = (short) ((game[i*4] & 0xFF) | (game[i*4+1] << 8)); gr = (short) ((game[i*4+2] & 0xFF) | (game[i*4+3] << 8)); }
+            if (i * 2 + 1 < mic.length) m = (short) ((mic[i*2] & 0xFF) | (mic[i*2+1] << 8));
+            int l = Math.max(-32768, Math.min(32767, gl + m));
+            int r = Math.max(-32768, Math.min(32767, gr + m));
+            out[i*4] = (byte) l; out[i*4+1] = (byte) (l >> 8); out[i*4+2] = (byte) r; out[i*4+3] = (byte) (r >> 8);
+        }
+        return out;
     }
 
     private void finishRecording() {
@@ -859,13 +948,14 @@ public class EmulatorActivity extends Activity {
             for (Bitmap f : frames) f.recycle();
             toast("Grabación muy corta"); return;
         }
-        boolean mp4 = recordingMp4; recordingMp4 = false;
+        boolean mp4 = recordingMp4; recordingMp4 = false; stopMicRecording();
+        byte[] recordPcm = mp4 ? mixedRecordPcm() : new byte[0];
         new Thread(() -> {
             boolean ok = false;
             try {
                 if (mp4) {
                     File tmp = new File(getCacheDir(), "OrangeGBA-" + System.currentTimeMillis() + ".mp4");
-                    ok = Mp4Encoder.encode(frames, 10, tmp);
+                    ok = Mp4Encoder.encodeWithAudio(frames, 10, recordPcm, 44100, tmp);
                     if (ok && Build.VERSION.SDK_INT >= 29) {
                         ContentValues values = new ContentValues();
                         values.put(MediaStore.Video.Media.DISPLAY_NAME, tmp.getName());
@@ -1048,7 +1138,7 @@ public class EmulatorActivity extends Activity {
                 "📷 Imagen para Game Boy Camera",
                 "🎮 Remapear mando Bluetooth/USB",
                 recording ? "⏹ Detener grabación MP4" : "🎬 Grabar MP4 corto",
-                "🧩 Segunda ronda (notas/contador/etiquetas/sync)",
+                "🧩 Tercera ronda (netplay/checklist/Pokémon/sync)",
                 "🚪 Salir (guarda partida y estado)"};
         new AlertDialog.Builder(this)
                 .setTitle(romFile.getName())

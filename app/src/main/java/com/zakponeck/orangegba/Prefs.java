@@ -77,7 +77,7 @@ public class Prefs {
      */
     public void renombrarRom(String viejo, String nuevo) {
         if (viejo == null || nuevo == null || viejo.equals(nuevo)) return;
-        String[] prefijos = {"fav:", "col:", "secs:", "last:", "plays:", "cheats:", "tags:", "enc:"};
+        String[] prefijos = {"fav:", "col:", "secs:", "last:", "plays:", "cheats:", "tags:", "enc:", "check:", "hackBase:", "hackVer:", "perf:"};
         String[] prefijosPos = {"posx:", "posy:", "bscale:"};
         android.content.SharedPreferences.Editor e = sp.edit();
         for (java.util.Map.Entry<String, ?> en : sp.getAll().entrySet()) {

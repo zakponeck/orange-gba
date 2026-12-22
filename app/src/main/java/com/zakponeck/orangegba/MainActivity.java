@@ -245,10 +245,12 @@ public class MainActivity extends Activity {
                         "📶 WiFi · Crear partida (dos teléfonos)",
                         "📶 WiFi · Unirse a partida",
                         "🔵 Bluetooth · Crear partida",
-                        "🔵 Bluetooth · Unirse a partida"}, (d, w) -> {
+                        "🔵 Bluetooth · Unirse a partida",
+                        "🌐 Netplay con código de sala"}, (d, w) -> {
                     if (w == 0) startMultiplayer();
                     else if (w <= 2) startWifi(w == 1);
-                    else startBluetooth(w == 3);
+                    else if (w <= 4) startBluetooth(w == 3);
+                    else startNetplayExtras();
                 })
                 .show());
         LinearLayout.LayoutParams lp5 = new LinearLayout.LayoutParams(
@@ -262,7 +264,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lpTag.leftMargin = dp(8);
         actions2.addView(tags, lpTag);
-        Button extras = chip("🧩 Segunda ronda");
+        Button extras = chip("🧩 Tercera ronda");
         extras.setOnClickListener(v -> startActivity(new Intent(this, ExtrasActivity.class)));
         LinearLayout.LayoutParams lpExtras = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -710,6 +712,15 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void startNetplayExtras() {
+        File[] files = romFilesSorted();
+        if (files.length == 0) { Toast.makeText(this, "Primero agrega ROMs", Toast.LENGTH_LONG).show(); return; }
+        String[] names = new String[files.length];
+        for (int i = 0; i < files.length; i++) names[i] = displayName(files[i]);
+        new AlertDialog.Builder(this).setTitle("🌐 Netplay sala · elige tu juego")
+                .setItems(names, (d, w) -> { Intent i = new Intent(this, ExtrasActivity.class); i.putExtra("rom", files[w].getAbsolutePath()); startActivity(i); })
+                .setNegativeButton("Cancelar", null).show();
+    }
     private void play(File rom) {
         prefs.set("last:" + rom.getName(), System.currentTimeMillis());
         prefs.set("plays:" + rom.getName(), prefs.veces(rom.getName()) + 1);
@@ -727,7 +738,7 @@ public class MainActivity extends Activity {
         java.util.List<String> opts = new ArrayList<>();
         opts.add("Todas las etiquetas"); opts.addAll(all);
         if (all.isEmpty()) {
-            Toast.makeText(this, "Sin etiquetas: mantén presionado un juego → Segunda ronda", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Sin etiquetas: mantén presionado un juego → Tercera ronda", Toast.LENGTH_LONG).show();
             return;
         }
         new AlertDialog.Builder(this).setTitle("🏷 Filtrar por etiqueta")
@@ -741,7 +752,7 @@ public class MainActivity extends Activity {
         String[] opts = {"▶ Jugar", prefs.favorito(rom.getName()) ? "☆ Quitar favorito" : "★ Marcar favorito",
                 "🖼 Cambiar carátula", "↺ Quitar carátula", "🗂 Colección",
                 "💾 Exportar partida (.sav)", "📂 Importar partida (.sav)",
-                "ℹ Información", "✎ Renombrar", "🧩 Segunda ronda (etiquetas/notas/parche/editor)", "🗑 Eliminar ROM"};
+                "ℹ Información", "✎ Renombrar", "🧩 Tercera ronda (etiquetas/notas/parche/editor)", "🗑 Eliminar ROM"};
         new AlertDialog.Builder(this)
                 .setTitle(displayName(rom))
                 .setItems(opts, (d, w) -> {
@@ -1497,7 +1508,7 @@ public class MainActivity extends Activity {
         addToggle(box, "📳 Vibración del cartucho (rumble)", prefs.rumble(),
                 v -> prefs.set("rumble", v));
 
-        addSection(box, "🧩 Segunda ronda");
+        addSection(box, "🧩 Tercera ronda");
         addSettingButton(box, "🧩 Duplicados, etiquetas, sync, skins y accesibilidad",
                 v -> startActivity(new Intent(this, ExtrasActivity.class)));
         addSection(box, "💾 Respaldo");
@@ -1514,7 +1525,7 @@ public class MainActivity extends Activity {
         });
 
         TextView about = new TextView(this);
-        about.setText("\nOrange GBA 1.15 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+        about.setText("\nOrange GBA 1.17 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
                 "Interfaz y puente propios. Sin juegos incluidos.");

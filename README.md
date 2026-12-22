@@ -294,3 +294,16 @@ modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
 - **Gestos**: doble toque arriba pausa/continúa; deslizar hacia arriba guarda rápido. **Perfiles de mando** Estándar/ShanWan Mini/Terios TX3/Xbox/PlayStation.
 - **Accesibilidad**: botones grandes, una mano y alto contraste.
 - **RetroAchievements**: consulta de perfil con usuario/clave API. Límites honestos en la propia pantalla: link 3-4, Printer/e-Reader/Lua, RTC manual y desbloqueo RA en juego no están en el núcleo libretro usado.
+
+
+## Novedades 1.17 (tercera ronda)
+
+- **Netplay con código de sala** para dos teléfonos (Multijugador → 🌐 o Tercera ronda desde un juego): código `OGB-…` con la IP del anfitrión y puerto UDP fijo 47622. En internet requiere reenviar TCP 47620 + UDP 47622 o usar VPN/Tailscale; sin servidor central no hay matchmaking público.
+- **Checklist/guía interactiva offline** por juego, **datos de ROM hack** (base/versión/compatibilidad) y lista de hacks marcados.
+- **Editor Pokémon Gen 3 seguro**: valida secciones/checksum de `.sav` de 128 KB y repara checksum con respaldo fechado. No edita equipo/cajas a ciegas.
+- **Traductor offline de menús** EN/JA → ES con diccionario local (manual, no OCR automático).
+- **Versiones de respaldo**: guardar/restaurar versiones locales (últimas 5); antes de bajar de WebDAV/carpeta se guarda versión local.
+- **Rendimiento**: perfil por juego, overlay FPS/frametime, audio de baja latencia.
+- **MP4 con audio**: audio del juego y, si lo activas en Tercera ronda, micrófono mezclado (permiso solo al grabar).
+- **RetroAchievements**: logros recientes y preferencia hardcore.
+- Límites honestos: núcleo mGBA directo completo, Printer/e-Reader/Lua, RTC manual, link 3-4 y desbloqueo RA en juego siguen sin exponerse en el núcleo libretro usado; no se fingen.
