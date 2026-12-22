@@ -23,6 +23,34 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.22
+
+- **Volumen propio por juego** en ☰ → Volumen: deslizador y silencio
+  guardados por juego, sin tocar el volumen del teléfono.
+- **Acceso directo en pantalla de inicio** (⋮ → Acceso directo): icono con
+  la carátula y entrada directa al juego con su estado automático.
+- **Pantalla externa / TV** en ☰: HDMI/USB-C o pantalla inalámbrica del
+  sistema (Transmitir/Smart View/Chromecast del teléfono) con Presentation
+  API; el teléfono queda como control. No incluye SDK propietario Cast.
+- **Carátulas online opcionales**: interruptor en Ajustes, **apagado por
+  defecto**; busca en las miniaturas públicas de libretro por nombre y, si
+  no encuentra, genera la local. También ⋮ → Buscar carátula online.
+- **Estadísticas** en inicio/Ajustes: tiempo total, partidas iniciadas,
+  racha de días y juegos más jugados.
+- **Turbo configurable** en Ajustes: cualquier botón (A/B/L/R/SELECT/START/
+  cruceta) y velocidad de alternancia; migra el turbo A/B anterior.
+- **BIOS propio opcional**: importar/quitar `gba_bios.bin`, `gbc_bios.bin`,
+  `sgb_bios.bin` o `gb_bios.bin` con tamaño validado, usarlo o no y saltar
+  la intro. Nunca se incluye BIOS ni juegos.
+- **Proyecto**: borrado `Orange-GBA-v1.0.apk.idsig` del repo y pruebas JVM
+  (`tests/SafeLogicTest.java`, 23 comprobaciones) de parches IPS/UPS/BPS,
+  escritura `.sav` acotada, checksum Pokémon Gen 3, turbo y racha; corren
+  en `build.sh` y en el flujo de `docs/build.yml`. Activar CI sigue
+  requiriendo copiarlo a `.github/workflows/build.yml` con permiso
+  `workflow`, que el token actual no tiene.
+- Sobre la v1.21 universal (arm64/armeabi-v7a/x86_64/x86, Android 7+).
+  Núcleo mGBA de Jeffrey Pfau (endrift) acreditado, MPL-2.0.
+
 ## Novedades 1.21
 
 - **Controles sin recortes**: al mover o aumentar un botón, su centro se

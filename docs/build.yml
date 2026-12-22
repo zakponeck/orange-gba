@@ -13,6 +13,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Pruebas JVM (parches, .sav y checksum)
+        run: |
+          mkdir -p /tmp/orange-tests
+          javac -encoding UTF-8 -d /tmp/orange-tests app/src/main/java/com/zakponeck/orangegba/SafeLogic.java tests/SafeLogicTest.java
+          java -cp /tmp/orange-tests com.zakponeck.orangegba.SafeLogicTest
       - name: Instalar NDK y SDK
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true

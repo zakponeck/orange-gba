@@ -46,6 +46,23 @@ public class Prefs {
     public int biblioteca() { return clamp(sp.getInt("biblioteca", 0), BIBLIOTECA.length); }
     public boolean turboA() { return sp.getBoolean("turboA", false); }
     public boolean turboB() { return sp.getBoolean("turboB", false); }
+    /** Volumen propio por juego (0-100) y silencio, sin tocar el volumen del teléfono. */
+    public int volumenJuego(String rom) { return Math.max(0, Math.min(100, sp.getInt("vol:" + rom, 100))); }
+    public boolean silencioJuego(String rom) { return sp.getBoolean("mute:" + rom, false); }
+    /** Máscara libretro de botones con turbo; migra el turbo A/B anterior. */
+    public int turboMascara() {
+        if (sp.contains("turboMascara")) return sp.getInt("turboMascara", 0);
+        int mask = 0;
+        if (turboA()) mask |= 1 << 8;  // Native.A
+        if (turboB()) mask |= 1 << 0;  // Native.B
+        return mask;
+    }
+    /** Cada cuántos frames alterna el turbo: 2 rapidísimo, 6 suave. */
+    public int turboPeriodo() { return Math.max(2, Math.min(6, sp.getInt("turboPeriodo", 2))); }
+    /** Carátulas online: apagado por defecto; solo busca si Brandon lo activa. */
+    public boolean caratulasOnline() { return sp.getBoolean("caratulasOnline", false); }
+    public boolean biosPropio() { return sp.getBoolean("biosPropio", false); }
+    public boolean biosSaltarIntro() { return sp.getBoolean("biosSaltarIntro", false); }
     public boolean macros() { return sp.getBoolean("macros", true); }
     public int marco() { return clamp(sp.getInt("marco", 1), MARCOS.length); }
     public int orientacion() { return clamp(sp.getInt("orientacion", 0), ORIENTACIONES.length); }
@@ -77,7 +94,7 @@ public class Prefs {
      */
     public void renombrarRom(String viejo, String nuevo) {
         if (viejo == null || nuevo == null || viejo.equals(nuevo)) return;
-        String[] prefijos = {"fav:", "col:", "secs:", "last:", "plays:", "cheats:", "tags:", "enc:", "check:", "hackBase:", "hackVer:", "perf:"};
+        String[] prefijos = {"fav:", "col:", "secs:", "last:", "plays:", "cheats:", "tags:", "enc:", "check:", "hackBase:", "hackVer:", "perf:", "vol:", "mute:"};
         String[] prefijosPos = {"posx:", "posy:", "bscale:"};
         android.content.SharedPreferences.Editor e = sp.edit();
         for (java.util.Map.Entry<String, ?> en : sp.getAll().entrySet()) {

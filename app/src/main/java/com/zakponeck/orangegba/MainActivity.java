@@ -47,12 +47,14 @@ import java.util.Comparator;
 import java.util.List;
 
 public class MainActivity extends Activity {
-    private static final int REQ_ROM = 1, REQ_COVER = 2, REQ_BACKUP_OUT = 3, REQ_BACKUP_IN = 4, REQ_FOLDER = 5, REQ_SAV_OUT = 6, REQ_SAV_IN = 7;
+    private static final int REQ_ROM = 1, REQ_COVER = 2, REQ_BACKUP_OUT = 3, REQ_BACKUP_IN = 4, REQ_FOLDER = 5, REQ_SAV_OUT = 6, REQ_SAV_IN = 7, REQ_BIOS = 8;
     private Prefs prefs;
     private File romDir, coverDir;
     private List<File> roms = new ArrayList<>();
     private File coverTarget;
     private File savTarget;
+    private String biosTargetName = "gba_bios.bin";
+    private int biosTargetSize = 16384;
     private GridView grid;
     private ListView list;
     private TextView empty;
@@ -85,6 +87,25 @@ public class MainActivity extends Activity {
         coverDir = new File(getFilesDir(), "covers"); coverDir.mkdirs();
         buildUi();
         autoScanSavedFolder();
+        handleShortcutIntent(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleShortcutIntent(intent);
+    }
+
+    /** Acceso directo de pantalla de inicio: entra directo al juego. */
+    private void handleShortcutIntent(Intent intent) {
+        if (intent == null) return;
+        String path = intent.getStringExtra("shortcutRom");
+        if (path == null) return;
+        intent.removeExtra("shortcutRom");
+        File rom = new File(path);
+        if (rom.exists()) play(rom);
+        else Toast.makeText(this, "Ese juego ya no está en la biblioteca",
+                Toast.LENGTH_LONG).show();
     }
 
     /**
@@ -399,7 +420,8 @@ public class MainActivity extends Activity {
         Button escanear = homeChip("🔎 Escanear", false, v -> requestSystemScan());
         Button multi = homeChip("🔗 Multijugador", false, v -> showMultiplayerMenu());
         Button ajustes = homeChip("⚙ Ajustes", false, v -> showSettings());
-        Button[] buttons = {recientes, favoritos, todos, escanear, multi, ajustes};
+        Button stats = homeChip("📊 Estadísticas", false, v -> showStats());
+        Button[] buttons = {recientes, favoritos, todos, escanear, multi, stats, ajustes};
         for (int i = 0; i < buttons.length; i++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -850,7 +872,8 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         coversGenerating = true;
         new Thread(() -> {
             for (File rom : missing) {
-                Bitmap cover = generatedCover(rom, 400, 500);
+                Bitmap cover = prefs.caratulasOnline() ? fetchOnlineCover(rom) : null;
+                if (cover == null) cover = generatedCover(rom, 400, 500);
                 writeCoverPng(rom, cover);
                 cover.recycle();
             }
@@ -858,6 +881,63 @@ Compat.applyInsets(root, 0, 0, 0, 0);
             postUi(() -> {
                 if (grid != null && grid.getAdapter() != null) ((BaseAdapter) grid.getAdapter()).notifyDataSetChanged();
                 if (list != null && list.getAdapter() != null) ((BaseAdapter) list.getAdapter()).notifyDataSetChanged();
+            });
+        }).start();
+    }
+
+    /**
+     * Carátula online opcional (interruptor apagado por defecto) desde las
+     * miniaturas públicas de libretro. Solo se llama si Brandon lo activa;
+     * si no hay red o no existe, devuelve null y se genera la local.
+     */
+    private Bitmap fetchOnlineCover(File rom) {
+        String system = systemLabel(rom);
+        String repo = "GBA".equals(system) ? "Nintendo - Game Boy Advance"
+                : "GBC".equals(system) ? "Nintendo - Game Boy Color"
+                : "Nintendo - Game Boy";
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        names.add(displayName(rom));
+        names.add(displayName(rom).replaceAll("\\s*\\([^)]*\\)", "").trim());
+        names.add(displayName(rom).replaceAll("\\s*\\[[^]]*\\]", "").trim());
+        for (String name : names) {
+            if (name.isEmpty()) continue;
+            try {
+                String url = "https://raw.githubusercontent.com/libretro-thumbnails/"
+                        + java.net.URLEncoder.encode(repo, "UTF-8").replace("+", "%20")
+                        + "/master/Named_Boxarts/"
+                        + java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+                        + ".png";
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                        new java.net.URL(url).openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("User-Agent", "OrangeGBA/1.22");
+                if (c.getResponseCode() != 200) { c.disconnect(); continue; }
+                try (InputStream in = c.getInputStream()) {
+                    Bitmap bmp = BitmapFactory.decodeStream(in);
+                    if (bmp != null) {
+                        Bitmap scaled = Bitmap.createScaledBitmap(bmp, 400, 500, true);
+                        if (scaled != bmp) bmp.recycle();
+                        return scaled;
+                    }
+                } finally { c.disconnect(); }
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    private void fetchOnlineCoverForced(File rom) {
+        Toast.makeText(this, "🌐 Buscando carátula online…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            Bitmap cover = fetchOnlineCover(rom);
+            boolean ok = cover != null;
+            if (ok) { writeCoverPng(rom, cover); cover.recycle(); }
+            postUi(() -> {
+                if (coverCache != null) coverCache.evictAll();
+                refresh();
+                Toast.makeText(this, ok ? "Carátula online guardada"
+                        : "No se encontró carátula online para este nombre",
+                        Toast.LENGTH_LONG).show();
             });
         }).start();
     }
@@ -1145,6 +1225,12 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 .setNegativeButton("Cancelar", null).show();
     }
     private void play(File rom) {
+        long today = java.time.LocalDate.now().toEpochDay();
+        java.util.Set<Long> days = SafeLogic.parseDays(prefs.texto("diasJugados", ""));
+        days.add(today);
+        java.util.List<String> dayText = new ArrayList<>();
+        for (Long d : days) dayText.add(String.valueOf(d));
+        prefs.set("diasJugados", Compat.join(",", dayText));
         prefs.set("last:" + rom.getName(), System.currentTimeMillis());
         prefs.set("plays:" + rom.getName(), prefs.veces(rom.getName()) + 1);
         Intent i = new Intent(this, EmulatorActivity.class);
@@ -1175,7 +1261,9 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         String[] opts = {"▶ Jugar", prefs.favorito(rom.getName()) ? "☆ Quitar favorito" : "★ Marcar favorito",
                 "🖼 Cambiar carátula", "↺ Quitar carátula", "🗂 Colección",
                 "💾 Exportar partida (.sav)", "📂 Importar partida (.sav)",
-                "ℹ Información", "✎ Renombrar", "🧩 Tercera ronda (etiquetas/notas/parche/editor)", "🗑 Eliminar ROM"};
+                "ℹ Información", "✎ Renombrar", "🧩 Tercera ronda (etiquetas/notas/parche/editor)",
+                "📌 Acceso directo en pantalla de inicio", "🌐 Buscar carátula online",
+                "🗑 Eliminar ROM"};
         new AlertDialog.Builder(this)
                 .setTitle(displayName(rom))
                 .setItems(opts, (d, w) -> {
@@ -1246,7 +1334,9 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                             startActivity(ex);
                             break;
                         }
-                        case 10:
+                        case 10: createShortcut(rom); break;
+                        case 11: fetchOnlineCoverForced(rom); break;
+                        case 12:
                             new AlertDialog.Builder(this)
                                     .setTitle("Eliminar ROM")
                                     .setMessage("Se borra «" + displayName(rom) + "» de Orange GBA. Tu archivo original no se toca y tu partida/estados se conservan por si la vuelves a agregar.")
@@ -1257,6 +1347,132 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                             break;
                     }
                 }).show();
+    }
+
+    /** Acceso directo fijado: icono del juego y entrada directa con estado automático. */
+    private void createShortcut(File rom) {
+        if (Build.VERSION.SDK_INT < 26) {
+            Toast.makeText(this, "Accesos directos fijados requieren Android 8+",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            android.content.pm.ShortcutManager sm =
+                    getSystemService(android.content.pm.ShortcutManager.class);
+            if (sm == null || !sm.isRequestPinShortcutSupported()) {
+                Toast.makeText(this, "Tu lanzador no permite fijar accesos directos",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            Intent launch = new Intent(this, MainActivity.class);
+            launch.setAction(Intent.ACTION_VIEW);
+            launch.putExtra("shortcutRom", rom.getAbsolutePath());
+            android.graphics.drawable.Icon icon;
+            File cover = coverFile(rom);
+            Bitmap bmp = cover.exists() ? decodeScaled(cover, 192, 192) : null;
+            if (bmp != null) icon = android.graphics.drawable.Icon.createWithBitmap(bmp);
+            else icon = android.graphics.drawable.Icon.createWithResource(
+                    this, R.drawable.ic_launcher);
+            android.content.pm.ShortcutInfo info =
+                    new android.content.pm.ShortcutInfo.Builder(this, "rom:" + rom.getName())
+                            .setShortLabel(displayName(rom))
+                            .setLongLabel("Jugar " + displayName(rom) + " en Orange GBA")
+                            .setIcon(icon)
+                            .setIntent(launch)
+                            .build();
+            boolean ok = sm.requestPinShortcut(info, null);
+            Toast.makeText(this, ok
+                            ? "📌 Confirma el acceso directo en tu pantalla de inicio"
+                            : "No se pudo pedir el acceso directo",
+                    Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "No se pudo crear el acceso directo", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Estadísticas: tiempo total, partidas, racha de días y más jugados. */
+    private void showStats() {
+        File[] files = romDir.listFiles();
+        java.util.List<File> games = new ArrayList<>();
+        long totalSecs = 0;
+        int totalPlays = 0;
+        if (files != null) for (File f : files) {
+            String low = f.getName().toLowerCase(java.util.Locale.ROOT);
+            if (!(low.endsWith(".gba") || low.endsWith(".gb") || low.endsWith(".gbc")
+                    || low.endsWith(".sgb"))) continue;
+            games.add(f);
+            totalSecs += prefs.segundos(f.getName());
+            totalPlays += prefs.veces(f.getName());
+        }
+        games.sort(Comparator.comparingLong((File f) -> prefs.segundos(f.getName()))
+                .reversed().thenComparing(File::getName));
+        long today = java.time.LocalDate.now().toEpochDay();
+        int streak = SafeLogic.streakDays(
+                SafeLogic.parseDays(prefs.texto("diasJugados", "")), today);
+        StringBuilder msg = new StringBuilder();
+        msg.append("🎮 Juegos en biblioteca: ").append(games.size());
+        msg.append("\n⏱ Tiempo total jugado: ").append(formatPlayTime(totalSecs));
+        msg.append("\n▶ Partidas iniciadas: ").append(totalPlays);
+        msg.append("\n🔥 Racha: ").append(streak)
+                .append(streak == 1 ? " día" : " días");
+        msg.append("\n\n🏆 Más jugados:");
+        int shown = 0;
+        for (File f : games) {
+            if (prefs.segundos(f.getName()) <= 0 && prefs.veces(f.getName()) <= 0) continue;
+            msg.append("\n").append(++shown).append(". ").append(displayName(f))
+                    .append(" · ").append(formatPlayTime(prefs.segundos(f.getName())))
+                    .append(" · ").append(prefs.veces(f.getName())).append(" veces");
+            if (shown >= 5) break;
+        }
+        if (shown == 0) msg.append("\nAún no hay tiempo registrado: juega un rato y vuelve.");
+        new AlertDialog.Builder(this)
+                .setTitle("📊 Estadísticas Orange GBA")
+                .setMessage(msg.toString())
+                .setPositiveButton("Listo", null)
+                .show();
+    }
+
+    private File biosFile(String name) {
+        File dir = new File(getFilesDir(), "system");
+        dir.mkdirs();
+        return new File(dir, name);
+    }
+
+    private String biosStatus() {
+        StringBuilder sb = new StringBuilder();
+        String[][] known = {{"gba_bios.bin", "GBA"}, {"gbc_bios.bin", "GBC"},
+                {"sgb_bios.bin", "SGB"}, {"gb_bios.bin", "GB"}};
+        for (String[] k : known) {
+            File f = biosFile(k[0]);
+            if (f.exists()) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append(k[1]).append(" (").append(f.length()).append(" bytes)");
+            }
+        }
+        return sb.length() == 0 ? "ninguno importado" : sb.toString();
+    }
+
+    private void chooseBiosToImport() {
+        String[] labels = {"GBA · gba_bios.bin (16384 bytes)",
+                "GBC · gbc_bios.bin (2304 bytes)",
+                "SGB · sgb_bios.bin (256 bytes)",
+                "GB · gb_bios.bin (256 bytes)"};
+        String[] names = {"gba_bios.bin", "gbc_bios.bin", "sgb_bios.bin", "gb_bios.bin"};
+        int[] sizes = {16384, 2304, 256, 256};
+        new AlertDialog.Builder(this)
+                .setTitle("Importar tu BIOS propio (opcional)")
+                .setMessage("Orange GBA no incluye BIOS. Importa solo el tuyo, "
+                        + "extraído de tu consola. Se guarda privado en la app.")
+                .setItems(labels, (d, w) -> {
+                    biosTargetName = names[w];
+                    biosTargetSize = sizes[w];
+                    Intent in = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    in.setType("*/*");
+                    in.addCategory(Intent.CATEGORY_OPENABLE);
+                    startActivityForResult(in, REQ_BIOS);
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     private java.util.Set<String> allCollections() {
@@ -1521,6 +1737,50 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                     Toast.makeText(this, ok ? "Carátula actualizada"
                             : "No se pudo usar esa imagen", Toast.LENGTH_SHORT).show();
                 });
+            }).start();
+        } else if (req == REQ_BIOS && data.getData() != null) {
+            Uri uri = data.getData();
+            String targetName = biosTargetName;
+            int targetSize = biosTargetSize;
+            new Thread(() -> {
+                boolean ok = false;
+                String error = "";
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new Exception("sin acceso");
+                    java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                    byte[] chunk = new byte[8192];
+                    int n;
+                    while ((n = in.read(chunk)) > 0) {
+                        buf.write(chunk, 0, n);
+                        if (buf.size() > 65536) throw new Exception("demasiado grande");
+                    }
+                    byte[] bytes = buf.toByteArray();
+                    if (bytes.length != targetSize)
+                        throw new Exception("tamaño " + bytes.length
+                                + " ≠ " + targetSize + " esperado");
+                    File dst = biosFile(targetName);
+                    File tmp = new File(dst.getAbsolutePath() + ".tmp");
+                    try (FileOutputStream out = new FileOutputStream(tmp)) {
+                        out.write(bytes);
+                        out.getFD().sync();
+                    }
+                    if (!tmp.renameTo(dst)) {
+                        try (FileOutputStream out = new FileOutputStream(dst)) {
+                            out.write(bytes);
+                        }
+                        tmp.delete();
+                    }
+                    prefs.set("biosPropio", true);
+                    ok = true;
+                } catch (Exception e) {
+                    error = e.getMessage() == null ? "" : e.getMessage();
+                }
+                boolean done = ok;
+                String msg = error;
+                postUi(() -> Toast.makeText(this, done
+                                ? "BIOS propio importado y activado: " + targetName
+                                : "BIOS no importado: " + msg,
+                        Toast.LENGTH_LONG).show());
             }).start();
         }
     }
@@ -2023,6 +2283,17 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 + savedFolders().size() + ")", v -> pickRomFolder());
         addSettingButton(box, "↻ Escanear carpetas guardadas y refrescar",
                 v -> scanEverything(true));
+        addToggle(box, "🌐 Carátulas online automáticas (libretro, apagado por defecto)",
+                prefs.caratulasOnline(), v -> {
+                    prefs.set("caratulasOnline", v);
+                    Toast.makeText(this, v
+                                    ? "Carátulas online activadas para juegos sin portada; "
+                                    + "para reemplazar una generada usa ⋮ → Buscar carátula online"
+                                    : "Carátulas online desactivadas",
+                            Toast.LENGTH_LONG).show();
+                });
+        addSettingButton(box, "📊 Estadísticas: tiempo, racha y más jugados",
+                v -> showStats());
 
         addSection(box, "🕹 Controles");
         addChoiceSetting(box, "🕹 Estilo de botones", Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
@@ -2060,8 +2331,25 @@ Compat.applyInsets(root, 0, 0, 0, 0);
 
         addSection(box, "🎮 Juego");
         addToggle(box, "Sonido", prefs.sonido(), v -> prefs.set("sonido", v));
-        addToggle(box, "Turbo botón A", prefs.turboA(), v -> prefs.set("turboA", v));
-        addToggle(box, "Turbo botón B", prefs.turboB(), v -> prefs.set("turboB", v));
+        addSettingButton(box, "⚡ Turbo configurable: botones y velocidad",
+                v -> showTurboSettings());
+        addToggle(box, "🧬 Usar mi BIOS propio importado (" + biosStatus() + ")",
+                prefs.biosPropio(), v -> prefs.set("biosPropio", v));
+        addToggle(box, "🧬 Saltar intro/logo del BIOS", prefs.biosSaltarIntro(),
+                v -> prefs.set("biosSaltarIntro", v));
+        addSettingButton(box, "🧬 Importar BIOS propio (GBA/GBC/SGB/GB, opcional)",
+                v -> chooseBiosToImport());
+        addSettingButton(box, "🗑 Quitar BIOS importados", v -> {
+            int removed = 0;
+            for (String name : new String[]{"gba_bios.bin", "gbc_bios.bin",
+                    "sgb_bios.bin", "gb_bios.bin"})
+                if (biosFile(name).delete()) removed++;
+            prefs.set("biosPropio", false);
+            Toast.makeText(this, removed > 0
+                            ? "BIOS importados borrados; se usa el del núcleo"
+                            : "No había BIOS importados",
+                    Toast.LENGTH_LONG).show();
+        });
         addToggle(box, "Botones macro A+B y L+R", prefs.macros(), v -> prefs.set("macros", v));
         addChoiceSetting(box, "⚡ Rendimiento", Prefs.RENDIMIENTO, prefs.rendimiento(),
                 i -> prefs.set("rendimiento", i));
@@ -2097,7 +2385,7 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 v -> showDeviceInfo());
 
         TextView about = new TextView(this);
-        about.setText("\nOrange GBA 1.20 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+        about.setText("\nOrange GBA 1.22 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
                 "Interfaz y puente propios. Sin juegos incluidos.");
@@ -2106,6 +2394,44 @@ Compat.applyInsets(root, 0, 0, 0, 0);
 
         new AlertDialog.Builder(this).setTitle("⚙ Ajustes y personalizar").setView(scroll)
                 .setPositiveButton("Listo", null).show();
+    }
+
+    /** Turbo para cualquier botón, con velocidad de alternancia. */
+    private void showTurboSettings() {
+        String[] labels = {"A", "B", "L", "R", "SELECT", "START",
+                "▲ Arriba", "▼ Abajo", "◀ Izquierda", "▶ Derecha"};
+        int[] ids = {8, 0, 10, 11, 2, 3, 4, 5, 6, 7}; // IDs libretro
+        boolean[] checked = new boolean[labels.length];
+        int mask = prefs.turboMascara();
+        for (int i = 0; i < ids.length; i++) checked[i] = (mask & (1 << ids[i])) != 0;
+        new AlertDialog.Builder(this)
+                .setTitle("⚡ Turbo: elige botones")
+                .setMultiChoiceItems(labels, checked, (d, w, isChecked) -> checked[w] = isChecked)
+                .setPositiveButton("Guardar", (d, w) -> {
+                    int newMask = 0;
+                    for (int i = 0; i < ids.length; i++)
+                        if (checked[i]) newMask |= 1 << ids[i];
+                    prefs.set("turboMascara", newMask);
+                    prefs.set("turboA", (newMask & (1 << 8)) != 0);
+                    prefs.set("turboB", (newMask & (1 << 0)) != 0);
+                    String[] speeds = {"Rapidísimo · alterna cada frame",
+                            "Rápido · pulso corto", "Medio · pulso de 2 frames",
+                            "Suave · pulso de 3 frames"};
+                    int[] periods = {2, 3, 4, 6};
+                    int current = prefs.turboPeriodo();
+                    int selected = current <= 2 ? 0 : current == 3 ? 1 : current == 4 ? 2 : 3;
+                    new AlertDialog.Builder(this)
+                            .setTitle("⚡ Velocidad del turbo")
+                            .setSingleChoiceItems(speeds, selected, (dd, ww) -> {
+                                prefs.set("turboPeriodo", periods[ww]);
+                                dd.dismiss();
+                                Toast.makeText(this, "Turbo guardado", Toast.LENGTH_SHORT).show();
+                            })
+                            .setNegativeButton("Cancelar", null)
+                            .show();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     /** Ficha visible del equipo: qué arquitectura usa y qué se detectó. */

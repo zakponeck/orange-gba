@@ -9,6 +9,15 @@ WORK="${WORK:-$ROOT/.build}"
 mkdir -p "$WORK"
 export PATH="$JAVA_HOME/bin:$PATH"
 
+# Pruebas JVM de lógica que puede dañar partidas (parches/.sav/checksum).
+if [ -f tests/SafeLogicTest.java ]; then
+  TEST_OUT="$(mktemp -d)"
+  javac -encoding UTF-8 -d "$TEST_OUT" \
+    app/src/main/java/com/zakponeck/orangegba/SafeLogic.java tests/SafeLogicTest.java
+  java -cp "$TEST_OUT" com.zakponeck.orangegba.SafeLogicTest
+  rm -rf "$TEST_OUT"
+fi
+
 # 1) Núcleo mGBA fijado por commit (licencia MPL-2.0, ver docs/LICENCIAS.md)
 if [ ! -d "$WORK/mgba/.git" ]; then
   git clone https://github.com/libretro/mgba.git "$WORK/mgba"

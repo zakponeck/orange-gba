@@ -38,6 +38,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.widget.EditText;
+import android.widget.SeekBar;
+import android.widget.CheckBox;
+import android.app.Presentation;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
 import java.io.OutputStream;
 import java.util.ArrayDeque;
 import android.hardware.Sensor;
@@ -101,6 +106,9 @@ public class EmulatorActivity extends Activity {
     private final java.io.ByteArrayOutputStream recordGamePcm = new java.io.ByteArrayOutputStream();
     private final java.io.ByteArrayOutputStream recordMicPcm = new java.io.ByteArrayOutputStream();
     private volatile boolean micRecording = false;
+    private Presentation tvPresentation;
+    private ImageView tvScreen;
+    private long lastTvMs = 0;
     private android.media.AudioRecord micRecord;
 
     @Override protected void onCreate(Bundle b) {
@@ -370,6 +378,10 @@ public class EmulatorActivity extends Activity {
         Native.setCoreOption("mgba_solar_sensor_level", Prefs.SOLAR[prefs.solar()]);
         Native.setCoreOption("mgba_interframe_blending", prefs.filtroPantalla() == 2 ? "lcd_ghosting_fast" : "OFF");
         Native.setSensorsEnabled(prefs.sensores());
+        // BIOS propio opcional importado por el usuario (nunca incluido):
+        // mGBA lo busca en system/ como gba_bios.bin / gbc_bios.bin / sgb_bios.bin.
+        Native.setCoreOption("mgba_use_bios", prefs.biosPropio() ? "ON" : "OFF");
+        Native.setCoreOption("mgba_skip_bios", prefs.biosSaltarIntro() ? "ON" : "OFF");
     }
 
     private void startSensors() {
@@ -432,7 +444,126 @@ public class EmulatorActivity extends Activity {
         audio = Compat.audioTrack(rate,
                 lowLatency ? Math.max(minBuf, rate / 20) : Math.max(minBuf, rate / 5),
                 lowLatency);
+        applyVolume();
         audio.play();
+    }
+
+    /** Volumen propio de este juego; no cambia el volumen del teléfono. */
+    private void applyVolume() {
+        if (audio == null || romFile == null) return;
+        float gain = prefs.silencioJuego(romFile.getName())
+                ? 0f : prefs.volumenJuego(romFile.getName()) / 100f;
+        try { audio.setVolume(gain); } catch (Exception ignored) {}
+    }
+
+    private void showVolumeDialog(boolean wasPaused) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), dp(10));
+        TextView label = new TextView(this);
+        label.setTextSize(16);
+        int current = prefs.volumenJuego(romFile.getName());
+        label.setText("Volumen de este juego: " + current + "%");
+        box.addView(label);
+        SeekBar bar = new SeekBar(this);
+        bar.setContentDescription("Volumen de este juego");
+        bar.setMinHeight(dp(52));
+        bar.setMax(100);
+        bar.setProgress(current);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seek, int progress, boolean fromUser) {
+                label.setText("Volumen de este juego: " + progress + "%");
+                prefs.set("vol:" + romFile.getName(), progress);
+                if (progress > 0) prefs.set("mute:" + romFile.getName(), false);
+                if (audio == null && prefs.sonido()) startAudio(); else applyVolume();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seek) {}
+            @Override public void onStopTrackingTouch(SeekBar seek) {}
+        });
+        box.addView(bar);
+        CheckBox mute = new CheckBox(this);
+        mute.setText("🔇 Silenciar este juego");
+        mute.setTextSize(16);
+        mute.setMinHeight(dp(52));
+        mute.setChecked(prefs.silencioJuego(romFile.getName()));
+        mute.setOnCheckedChangeListener((v, checked) -> {
+            prefs.set("mute:" + romFile.getName(), checked);
+            if (!checked && audio == null && prefs.sonido()) startAudio(); else applyVolume();
+        });
+        box.addView(mute);
+        TextView note = new TextView(this);
+        note.setText("Se guarda solo para «" + romFile.getName()
+                + "». Los botones físicos siguen controlando el teléfono.");
+        note.setTextSize(14);
+        box.addView(note);
+        new AlertDialog.Builder(this)
+                .setTitle("🔊 Volumen del juego")
+                .setView(box)
+                .setPositiveButton("Listo", (d, w) -> paused = wasPaused)
+                .setOnCancelListener(d -> paused = wasPaused)
+                .show();
+    }
+
+    /** Pantalla externa/TV por HDMI o pantalla inalámbrica del sistema. */
+    private void toggleTvPresentation(boolean wasPaused) {
+        if (tvPresentation != null) {
+            try { tvPresentation.dismiss(); } catch (Exception ignored) {}
+            tvPresentation = null; tvScreen = null;
+            toast("Pantalla externa apagada");
+            paused = wasPaused;
+            return;
+        }
+        DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        Display[] displays = dm == null ? new Display[0]
+                : dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+        if (displays.length == 0) {
+            new AlertDialog.Builder(this)
+                    .setTitle("📺 Pantalla externa / TV")
+                    .setMessage("Android no detecta una pantalla externa todavía.\n\n"
+                            + "Conecta HDMI/USB-C o activa primero «Transmitir pantalla» / "
+                            + "Smart View / Chromecast desde los ajustes rápidos del teléfono "
+                            + "y vuelve a tocar esta opción: el juego saldrá en la tele y "
+                            + "el teléfono queda como control.\n\n"
+                            + "Orange GBA no incluye el SDK propietario de Chromecast; "
+                            + "usa la pantalla externa oficial de Android.")
+                    .setPositiveButton("Entendido", (d, w) -> paused = wasPaused)
+                    .setOnCancelListener(d -> paused = wasPaused)
+                    .show();
+            return;
+        }
+        try {
+            tvPresentation = new Presentation(this, displays[0]);
+            FrameLayout frame = new FrameLayout(this);
+            frame.setBackgroundColor(Color.BLACK);
+            tvScreen = new ImageView(this);
+            tvScreen.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            tvScreen.setContentDescription("Juego en pantalla externa");
+            frame.addView(tvScreen, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            tvPresentation.setContentView(frame);
+            tvPresentation.setOnDismissListener(d -> { tvPresentation = null; tvScreen = null; });
+            tvPresentation.show();
+            toast("📺 Juego en pantalla externa; teléfono como control");
+        } catch (Exception e) {
+            tvPresentation = null; tvScreen = null;
+            toast("No se pudo abrir la pantalla externa");
+        }
+        paused = wasPaused;
+    }
+
+    private void updateTvPresentation() {
+        if (tvPresentation == null || tvScreen == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastTvMs < 100) return;
+        lastTvMs = now;
+        Bitmap copy;
+        synchronized (bitmapLock) {
+            copy = bitmap == null ? null : bitmap.copy(Bitmap.Config.RGB_565, false);
+        }
+        if (copy != null) runOnUiThread(() -> {
+            if (tvScreen != null) tvScreen.setImageBitmap(copy); else copy.recycle();
+        });
     }
 
     private void emuLoop() {
@@ -510,6 +641,7 @@ public class EmulatorActivity extends Activity {
                     });
                 }
             }
+            updateTvPresentation();
             if (audio != null && audioCount > 0) audio.write(audioBuf, 0, audioCount);
             if (recording && recordingMp4 && audioCount > 0) appendGamePcm(audioBuf, audioCount);
             fpsFrames++;
@@ -1271,6 +1403,10 @@ public class EmulatorActivity extends Activity {
                 "🎮 Remapear mando Bluetooth/USB",
                 recording ? "⏹ Detener grabación MP4" : "🎬 Grabar MP4 corto",
                 "🧩 Tercera ronda (netplay/checklist/Pokémon/sync)",
+                "🔊 Volumen de este juego: " + (prefs.silencioJuego(romFile.getName())
+                        ? "silenciado" : prefs.volumenJuego(romFile.getName()) + "%"),
+                tvPresentation != null ? "📺 Apagar pantalla externa/TV"
+                        : "📺 Pantalla externa / TV (HDMI o transmitir)",
                 "🚪 Salir (guarda partida y estado)"};
         new AlertDialog.Builder(this)
                 .setTitle(romFile.getName())
@@ -1434,7 +1570,9 @@ public class EmulatorActivity extends Activity {
                             startActivity(ex);
                             paused = wasPaused; break;
                         }
-                        case 28: finish(); break;
+                        case 28: showVolumeDialog(wasPaused); break;
+                        case 29: toggleTvPresentation(wasPaused); break;
+                        case 30: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
@@ -1727,6 +1865,10 @@ public class EmulatorActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (tvPresentation != null) {
+            try { tvPresentation.dismiss(); } catch (Exception ignored) {}
+            tvPresentation = null; tvScreen = null;
+        }
         accumulateSession();
         running = false;
         // Detener el audio primero desbloquea una escritura pendiente del hilo.
@@ -1926,14 +2068,15 @@ public class EmulatorActivity extends Activity {
         }
 
         void applyTurbo(long frame) {
-            boolean touchA = false, touchB = false;
-            for (int i = 0; i < btns.length; i++) {
-                if (!pressed[i]) continue;
-                if ((btns[i].mask & (1 << Native.A)) != 0) touchA = true;
-                if ((btns[i].mask & (1 << Native.B)) != 0) touchB = true;
-            }
-            if (prefs.turboA() && touchA) Native.setButton(Native.A, frame % 2 == 0);
-            if (prefs.turboB() && touchB) Native.setButton(Native.B, frame % 2 == 0);
+            int turboMask = prefs.turboMascara();
+            if (turboMask == 0) return;
+            int held = 0;
+            for (int i = 0; i < btns.length; i++)
+                if (pressed[i] && visible(i)) held |= btns[i].mask;
+            boolean on = SafeLogic.turboOn(frame, prefs.turboPeriodo());
+            for (int id : BUTTON_IDS)
+                if ((turboMask & (1 << id)) != 0 && (held & (1 << id)) != 0)
+                    Native.setButton(id, on);
         }
 
         private void publishButtons() {

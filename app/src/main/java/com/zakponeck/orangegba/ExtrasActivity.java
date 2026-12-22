@@ -113,22 +113,8 @@ public class ExtrasActivity extends Activity {
             if(!sav.exists())return "⚡ No hay .sav todavía.";
             byte[] d=readAll(new FileInputStream(sav));
             if(d.length<131072)return "⚡ .sav de "+d.length+" bytes: no parece Pokémon Gen 3 de 128 KB.";
-            int valid=0,total=0,repaired=0;
-            for(int slot=0;slot<2;slot++){
-                int base=slot*0xE000;
-                for(int sec=0;sec<14;sec++){
-                    int off=base+sec*0x1000; if(off+0x1000>d.length)continue;
-                    int id=(d[off+0xFF4]&0xFF)|((d[off+0xFF5]&0xFF)<<8);
-                    int sig=(d[off+0xFF8]&0xFF)|((d[off+0xFF9]&0xFF)<<8)|((d[off+0xFFA]&0xFF)<<16)|((d[off+0xFFB]&0xFF)<<24);
-                    if(sig!=0x08012025||id>13)continue;
-                    total++;
-                    int sum=0; for(int i=0;i<0xF80;i+=4){int word=(d[off+i]&0xFF)|((d[off+i+1]&0xFF)<<8)|((d[off+i+2]&0xFF)<<16)|((d[off+i+3]&0xFF)<<24);sum+=word;}
-                    int calc=((sum>>16)+(sum&0xFFFF))&0xFFFF;
-                    int stored=(d[off+0xFF6]&0xFF)|((d[off+0xFF7]&0xFF)<<8);
-                    if(calc==stored)valid++;
-                    else if(repair){d[off+0xFF6]=(byte)calc;d[off+0xFF7]=(byte)(calc>>8);repaired++;valid++;}
-                }
-            }
+            SafeLogic.PokemonResult result=SafeLogic.pokemonChecksum(d,repair);
+            int valid=result.valid,total=result.total,repaired=result.repaired;
             if(total==0)return "⚡ No se encontraron secciones Pokémon Gen 3 válidas (firma 0x08012025).";
             if(repair&&repaired>0){
                 File bakDir=new File(new File(getFilesDir(),"saves"),"respaldos-editor");bakDir.mkdirs();
@@ -200,11 +186,11 @@ public class ExtrasActivity extends Activity {
                 if(!sav.exists()){toast("No hay partida .sav todavía");return;}
                 int o=parseHex(off.getText().toString()); long value=parseHexLong(val.getText().toString()); int n=Integer.parseInt(size.getText().toString().trim());
                 if(n!=1&&n!=2&&n!=4)throw new Exception("bytes");
-                byte[] data=readAll(new FileInputStream(sav)); if(o<0||o+n>data.length)throw new Exception("fuera");
+                byte[] data=readAll(new FileInputStream(sav));
+                SafeLogic.writeSavValue(data,o,value,n);
                 File bakDir=new File(new File(getFilesDir(),"saves"),"respaldos-editor");bakDir.mkdirs();
                 File bak=new File(bakDir,romFile.getName()+"."+System.currentTimeMillis()+".bak");
                 try(FileOutputStream o2=new FileOutputStream(bak)){o2.write(data);}
-                for(int i=0;i<n;i++)data[o+i]=(byte)((value>>(8*i))&0xFF);
                 File tmp=new File(sav.getAbsolutePath()+".tmp");try(FileOutputStream o2=new FileOutputStream(tmp)){o2.write(data);o2.getFD().sync();}
                 if(!tmp.renameTo(sav)){try(FileOutputStream o2=new FileOutputStream(sav)){o2.write(data);}tmp.delete();}
                 toast("Guardado. Respaldo: "+bak.getName());
@@ -421,56 +407,8 @@ public class ExtrasActivity extends Activity {
     static byte[] readAll(InputStream in)throws Exception{ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] buf=new byte[65536];int n;while((n=in.read(buf))>0)o.write(buf,0,n);in.close();return o.toByteArray();}
     static void copy(InputStream in,OutputStream out)throws Exception{byte[] buf=new byte[65536];int n;while((n=in.read(buf))>0)out.write(buf,0,n);}
 
-    // ---------- Parches IPS / UPS / BPS ----------
+    // ---------- Parches IPS / UPS / BPS (lógica probada en SafeLogic) ----------
     static byte[] applyPatch(byte[] rom,byte[] patch,String name)throws Exception{
-        String lower=name==null?"":name.toLowerCase(Locale.ROOT);
-        if(lower.endsWith(".ips")||startsWith(patch,"PATCH"))return applyIps(rom,patch);
-        if(lower.endsWith(".ups")||startsWith(patch,"UPS1"))return applyUps(rom,patch);
-        if(lower.endsWith(".bps")||startsWith(patch,"BPS1"))return applyBps(rom,patch);
-        throw new Exception("formato no reconocido (IPS/UPS/BPS)");
-    }
-    private static boolean startsWith(byte[] d,String s){if(d.length<s.length())return false;for(int i=0;i<s.length();i++)if(d[i]!=(byte)s.charAt(i))return false;return true;}
-    private static byte[] applyIps(byte[] rom,byte[] p)throws Exception{
-        if(!startsWith(p,"PATCH"))throw new Exception("IPS inválido");
-        byte[] out=Arrays.copyOf(rom,rom.length);int pos=5;
-        while(pos+3<=p.length){
-            if(pos+3<=p.length&&p[pos]=='E'&&p[pos+1]=='O'&&p[pos+2]=='F'){pos+=3;break;}
-            int off=((p[pos]&0xFF)<<16)|((p[pos+1]&0xFF)<<8)|(p[pos+2]&0xFF);pos+=3;
-            if(pos+2>p.length)break;int size=((p[pos]&0xFF)<<8)|(p[pos+1]&0xFF);pos+=2;
-            if(size==0){if(pos+3>p.length)break;int rle=((p[pos]&0xFF)<<8)|(p[pos+1]&0xFF);byte val=p[pos+2];pos+=3;out=ensure(out,off+rle);Arrays.fill(out,off,off+rle,val);}
-            else{out=ensure(out,off+size);System.arraycopy(p,pos,out,off,size);pos+=size;}
-        }
-        if(pos+3<=p.length){int trunc=((p[pos]&0xFF)<<16)|((p[pos+1]&0xFF)<<8)|(p[pos+2]&0xFF);if(trunc>0&&trunc<out.length)out=Arrays.copyOf(out,trunc);}
-        return out;
-    }
-    private static byte[] ensure(byte[] a,int n){return n<=a.length?a:Arrays.copyOf(a,n);}
-    private static class Varint{int pos;long read(byte[] p){long v=0;int shift=0;while(pos<p.length){int b=p[pos++]&0xFF;v+=(long)(b&0x7F)<<shift;if((b&0x80)!=0)return v;shift+=7;v+=1L<<shift;}return v;}}
-    private static long crc32(byte[] d,int off,int len){CRC32 c=new CRC32();c.update(d,off,len);return c.getValue();}
-    private static long le32(byte[] d,int off){return (d[off]&0xFFL)|((d[off+1]&0xFFL)<<8)|((d[off+2]&0xFFL)<<16)|((d[off+3]&0xFFL)<<24);}
-    private static byte[] applyUps(byte[] rom,byte[] p)throws Exception{
-        if(!startsWith(p,"UPS1")||p.length<18)throw new Exception("UPS inválido");
-        Varint v=new Varint();v.pos=4;long inSize=v.read(p);long outSize=v.read(p);
-        if(inSize!=rom.length)throw new Exception("UPS es para otra ROM (tamaño "+inSize+" ≠ "+rom.length+")");
-        byte[] out=Arrays.copyOf(rom,(int)outSize);int outPos=0;int end=p.length-12;
-        while(v.pos<end){long skip=v.read(p);outPos+=(int)skip;while(v.pos<end){int b=p[v.pos++]&0xFF;if(b==0){outPos++;break;}if(outPos<out.length)out[outPos]=(byte)((outPos<rom.length?rom[outPos]:0)^b);outPos++;}}
-        if(crc32(rom,0,rom.length)!=le32(p,p.length-12))throw new Exception("UPS: CRC de ROM no coincide");
-        if(crc32(out,0,out.length)!=le32(p,p.length-8))throw new Exception("UPS: CRC de salida no coincide");
-        return out;
-    }
-    private static byte[] applyBps(byte[] rom,byte[] p)throws Exception{
-        if(!startsWith(p,"BPS1")||p.length<16)throw new Exception("BPS inválido");
-        Varint v=new Varint();v.pos=4;long inSize=v.read(p);long outSize=v.read(p);long meta=v.read(p);v.pos+=(int)meta;
-        if(inSize!=rom.length)throw new Exception("BPS es para otra ROM (tamaño "+inSize+" ≠ "+rom.length+")");
-        byte[] out=new byte[(int)outSize];int outPos=0;int srcRel=0,tgtRel=0;int end=p.length-12;
-        while(v.pos<end&&outPos<out.length){
-            long cmd=v.read(p);int action=(int)(cmd&3);int len=(int)(cmd>>2)+1;
-            if(action==0){for(int i=0;i<len&&outPos<out.length;i++){out[outPos]=rom[outPos];outPos++;}}
-            else if(action==1){for(int i=0;i<len&&outPos<out.length;i++)out[outPos++]=p[v.pos++];}
-            else if(action==2){long d=v.read(p);srcRel+=((d&1)!=0?-1:1)*(int)(d>>1);for(int i=0;i<len&&outPos<out.length;i++)out[outPos++]=rom[srcRel++];}
-            else{long d=v.read(p);tgtRel+=((d&1)!=0?-1:1)*(int)(d>>1);for(int i=0;i<len&&outPos<out.length;i++)out[outPos++]=out[tgtRel++];}
-        }
-        if(crc32(rom,0,rom.length)!=le32(p,p.length-12))throw new Exception("BPS: CRC de ROM no coincide");
-        if(crc32(out,0,out.length)!=le32(p,p.length-8))throw new Exception("BPS: CRC de salida no coincide");
-        return out;
+        return SafeLogic.applyPatch(rom,patch,name);
     }
 }
