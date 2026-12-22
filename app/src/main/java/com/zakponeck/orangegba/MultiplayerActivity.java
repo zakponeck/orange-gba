@@ -42,6 +42,7 @@ public class MultiplayerActivity extends Activity {
     private final Map<Integer, Integer> padPlayer = new HashMap<>();
     private volatile boolean running = false;
     private volatile boolean paused = false;
+    private volatile boolean lifecyclePaused = false;
     private volatile boolean destroyed = false;
     private Thread renderThread, audioThread;
     /** Pausa/descarga en orden, sin bloquear la UI ni competir entre sí. */
@@ -123,6 +124,9 @@ public class MultiplayerActivity extends Activity {
 
         TextView label = new TextView(this);
         label.setText("Jugador " + (player + 1) + " · " + new File(romPath).getName());
+        label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        label.setMaxWidth(dp(220));
         label.setTextColor(Color.WHITE);
         label.setTextSize(12);
         label.setPadding(dp(10), dp(4), dp(10), dp(4));
@@ -231,6 +235,10 @@ public class MultiplayerActivity extends Activity {
             buffers[p] = ByteBuffer.allocateDirect(256 * 224 * 2).order(ByteOrder.nativeOrder());
         renderThread = new Thread(() -> {
             while (running) {
+                if (paused || lifecyclePaused) {
+                    try { Thread.sleep(50); } catch (InterruptedException ignored) {}
+                    continue;
+                }
                 boolean changed = false;
                 for (int p = 0; p < 2; p++) {
                     int wh = MultiplayerNative.copyFrame(p, buffers[p]);
@@ -277,7 +285,7 @@ public class MultiplayerActivity extends Activity {
         audioThread = new Thread(() -> {
             short[] buf = new short[4096];
             while (running) {
-                int n = paused ? 0 : MultiplayerNative.drainAudio(buf);
+                int n = (paused || lifecyclePaused) ? 0 : MultiplayerNative.drainAudio(buf);
                 if (n > 0) audio.write(buf, 0, n);
                 else try { Thread.sleep(10); } catch (InterruptedException ignored) {}
             }
@@ -298,10 +306,18 @@ public class MultiplayerActivity extends Activity {
                     switch (w) {
                         case 0: setPausedUi(!wasPaused); break;
                         case 1:
-                            new Thread(() -> {
-                                MultiplayerNative.reset();
-                                runOnUiThread(() -> setPausedUi(wasPaused));
-                            }).start();
+                            new AlertDialog.Builder(this)
+                                    .setTitle("Reiniciar ambos juegos")
+                                    .setMessage("Ambos juegos vuelven a empezar. "
+                                            + "Las partidas guardadas no se borran, "
+                                            + "pero el progreso no guardado se pierde.")
+                                    .setPositiveButton("Reiniciar", (dd, ww) -> new Thread(() -> {
+                                        MultiplayerNative.reset();
+                                        runOnUiThread(() -> setPausedUi(wasPaused));
+                                    }).start())
+                                    .setNegativeButton("Cancelar", (dd, ww) -> setPausedUi(wasPaused))
+                                    .setOnCancelListener(dd -> setPausedUi(wasPaused))
+                                    .show();
                             break;
                         case 2:
                             new AlertDialog.Builder(this)
@@ -330,6 +346,16 @@ public class MultiplayerActivity extends Activity {
     }
 
     private void hideBars() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c =
+                    getWindow().getDecorView().getWindowInsetsController();
+            if (c != null) {
+                c.setSystemBarsBehavior(
+                        android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(android.view.WindowInsets.Type.systemBars());
+                return;
+            }
+        }
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
@@ -409,12 +435,17 @@ public class MultiplayerActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        lifecyclePaused = true;
+        for (int p = 0; p < 2; p++) {
+            touchMask[p] = 0; padMask[p] = 0; applyKeys(p);
+        }
         if (running && !paused)
             nativeExec.execute(() -> MultiplayerNative.setPaused(true));
     }
 
     @Override protected void onResume() {
         super.onResume();
+        lifecyclePaused = false;
         hideBars();
         if (running && !paused)
             nativeExec.execute(() -> MultiplayerNative.setPaused(false));

@@ -229,6 +229,16 @@ public class EmulatorActivity extends Activity {
     }
 
     private void hideSystemUi() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c =
+                    getWindow().getDecorView().getWindowInsetsController();
+            if (c != null) {
+                c.setSystemBarsBehavior(
+                        android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(android.view.WindowInsets.Type.systemBars());
+                return;
+            }
+        }
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
                         | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
@@ -697,6 +707,7 @@ public class EmulatorActivity extends Activity {
         EditText input = new EditText(this);
         input.setHint("Un código por línea (GameShark/Action Replay/CodeBreaker)");
         input.setMinLines(5);
+        input.setPadding(dp(20), dp(12), dp(20), dp(12));
         input.setText(prefs.texto(cheatKey(), "").replace("!off ", ""));
         new AlertDialog.Builder(this).setTitle("Editar trucos").setView(input)
                 .setPositiveButton("Guardar", (d, w) -> {
@@ -743,6 +754,12 @@ public class EmulatorActivity extends Activity {
                     values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/OrangeGBA");
                     Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
                     if (uri != null) try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        out.write(gif.toByteArray()); ok = true;
+                    }
+                } else {
+                    File dir = new File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "OrangeGBA");
+                    dir.mkdirs();
+                    try (FileOutputStream out = new FileOutputStream(new File(dir, name))) {
                         out.write(gif.toByteArray()); ok = true;
                     }
                 }
@@ -917,8 +934,21 @@ public class EmulatorActivity extends Activity {
                             paused = controls != null && controls.editMode ? true : wasPaused;
                             break;
                         case 10:
-                            synchronized (coreLock) { Native.reset(); rewindStates.clear(); }
-                            paused = wasPaused; break;
+                            new AlertDialog.Builder(this)
+                                    .setTitle("Reiniciar juego")
+                                    .setMessage("El juego vuelve a empezar desde cero. "
+                                            + "Tu partida guardada (.sav) no se borra, "
+                                            + "pero el progreso no guardado se pierde.")
+                                    .setPositiveButton("Reiniciar", (dd, ww) -> {
+                                        synchronized (coreLock) {
+                                            Native.reset(); rewindStates.clear();
+                                        }
+                                        paused = wasPaused;
+                                    })
+                                    .setNegativeButton("Cancelar", (dd, ww) -> paused = wasPaused)
+                                    .setOnCancelListener(dd -> paused = wasPaused)
+                                    .show();
+                            break;
                         case 11:
                             new AlertDialog.Builder(this).setTitle("Estilo de botones")
                                     .setSingleChoiceItems(Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
@@ -1004,12 +1034,21 @@ public class EmulatorActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(save ? "Guardar estado" : "Cargar estado")
                 .setItems(slots, (d, w) -> {
+                    if (save && stateFile(w + 1).exists()) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("Ranura " + (w + 1) + " ocupada")
+                                .setMessage("Ya hay un estado guardado ahí. "
+                                        + "¿Reemplazarlo por el momento actual?")
+                                .setPositiveButton("Reemplazar", (dd, ww) -> {
+                                    saveSlot(w + 1); paused = wasPaused;
+                                })
+                                .setNegativeButton("Cancelar", (dd, ww) -> paused = wasPaused)
+                                .setOnCancelListener(dd -> paused = wasPaused)
+                                .show();
+                        return;
+                    }
                     if (save) {
-                        byte[] data;
-                        synchronized (coreLock) { data = Native.serialize(); }
-                        if (data != null && writeAtomic(stateFile(w + 1), data))
-                            toast("Estado guardado en ranura " + (w + 1));
-                        else toast("No se pudo guardar");
+                        saveSlot(w + 1);
                     } else {
                         byte[] data = readFully(stateFile(w + 1));
                         if (data == null) { toast("Ranura vacía o no válida"); }
@@ -1028,8 +1067,19 @@ public class EmulatorActivity extends Activity {
                 .show();
     }
 
+    private void saveSlot(int slot) {
+        byte[] data;
+        synchronized (coreLock) { data = Native.serialize(); }
+        if (data != null && writeAtomic(stateFile(slot), data))
+            toast("Estado guardado en ranura " + slot);
+        else toast("No se pudo guardar el estado");
+    }
+
     private void toast(String msg) {
-        runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed())
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        });
     }
 
     private int gamepadButton(int keyCode) {
@@ -1107,6 +1157,7 @@ public class EmulatorActivity extends Activity {
         // En segundo plano el juego se pausa de verdad (antes seguía corriendo
         // y sonando, gastando batería) y se guarda partida + estado automático.
         lifecyclePaused = true;
+        if (controls != null) controls.releaseAll();
         if (audio != null) try { audio.pause(); } catch (Exception ignored) {}
         accumulateSession();
         saveAutoState();
@@ -1235,6 +1286,13 @@ public class EmulatorActivity extends Activity {
 
         private boolean visible(int i) {
             return prefs.macros() || i < 10;
+        }
+
+        /** Suelta todos los botones (al salir de la app ninguno debe quedar pegado). */
+        void releaseAll() {
+            java.util.Arrays.fill(pressed, false);
+            publishButtons();
+            invalidate();
         }
 
         void applyTurbo(long frame) {

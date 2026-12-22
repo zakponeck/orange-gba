@@ -69,6 +69,7 @@ public class WifiActivity extends Activity {
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile boolean running = false;
     private volatile boolean paused = false;
+    private volatile boolean lifecyclePaused = false;
     private volatile boolean desyncWarned = false;
 
     // Red de entradas
@@ -116,6 +117,15 @@ public class WifiActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF1A0F05);
         root.setPadding(dp(20), dp(20), dp(20), dp(20));
+        // targetSdk 35: el lobby no debe quedar bajo barras de estado/navegación.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars()
+                            | android.view.WindowInsets.Type.displayCutout());
+            v.setPadding(dp(20) + bars.left, dp(20) + bars.top,
+                    dp(20) + bars.right, dp(20) + bars.bottom);
+            return insets;
+        });
         TextView title = new TextView(this);
         title.setText(host ? "📶 Multijugador WiFi · Crear partida"
                 : "📶 Multijugador WiFi · Unirse");
@@ -152,7 +162,10 @@ public class WifiActivity extends Activity {
             Button join = lobbyButton("Unirse");
             join.setOnClickListener(v -> {
                 String text = ip.getText().toString().trim();
-                if (!text.isEmpty()) connectTo(text);
+                if (text.matches("\\d{1,3}(\\.\\d{1,3}){3}")) connectTo(text);
+                else Toast.makeText(this,
+                        "Escribe la IP del anfitrión, ej. 192.168.1.50",
+                        Toast.LENGTH_LONG).show();
             });
             manual.addView(join);
             root.addView(manual);
@@ -160,7 +173,14 @@ public class WifiActivity extends Activity {
             again.setOnClickListener(v -> startDiscovery());
             root.addView(again);
         }
+        Button cancel = lobbyButton("✕ Cancelar y volver");
+        cancel.setOnClickListener(v -> finish());
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cancelLp.topMargin = dp(14);
+        root.addView(cancel, cancelLp);
         setContentView(root);
+        root.requestApplyInsets();
     }
 
     private Button lobbyButton(String text) {
@@ -227,11 +247,13 @@ public class WifiActivity extends Activity {
             discovery.start();
             try (ServerSocket server = new ServerSocket(TCP_PORT)) {
                 server.setSoTimeout(1000);
-                Socket socket = null;
-                while (alive && socket == null) {
+                // Si un intento falla, seguir esperando: antes el anfitrión
+                // quedaba sordo y había que salir y crear la partida otra vez.
+                while (alive && !running) {
+                    Socket socket = null;
                     try { socket = server.accept(); } catch (Exception ignored) {}
+                    if (socket != null && handshake(socket)) break;
                 }
-                if (socket != null) handshake(socket);
             } catch (Exception e) {
                 fail("No se pudo crear la partida: " + e.getMessage());
             } finally {
@@ -306,6 +328,7 @@ public class WifiActivity extends Activity {
 
     private void fail(String msg) {
         runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
             if (status != null && !running) status.setText(msg);
         });
@@ -314,6 +337,7 @@ public class WifiActivity extends Activity {
     // ---------- Intercambio de ROM/guardado ----------
     private byte[] readAll(File f) throws Exception {
         if (f == null || !f.exists()) return new byte[0];
+        if (f.length() > 64L * 1024 * 1024) throw new Exception("Archivo demasiado grande");
         try (FileInputStream in = new FileInputStream(f)) {
             byte[] data = new byte[(int) f.length()];
             int off = 0;
@@ -328,7 +352,15 @@ public class WifiActivity extends Activity {
 
     private void writeAll(File f, byte[] data) throws Exception {
         f.getParentFile().mkdirs();
-        try (FileOutputStream out = new FileOutputStream(f)) { out.write(data); }
+        File tmp = new File(f.getAbsolutePath() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(data);
+            out.getFD().sync();
+        }
+        if (!tmp.renameTo(f)) {
+            try (FileOutputStream out = new FileOutputStream(f)) { out.write(data); }
+            tmp.delete();
+        }
     }
 
     private void sendBundle(DataOutputStream out) throws Exception {
@@ -355,7 +387,7 @@ public class WifiActivity extends Activity {
         return new Object[]{name, rom, save};
     }
 
-    private void handshake(Socket socket) {
+    private boolean handshake(Socket socket) {
         try {
             socket.setTcpNoDelay(true);
             socket.setSoTimeout(20000);
@@ -383,9 +415,14 @@ public class WifiActivity extends Activity {
             else in.readByte();
             socket.close();
             startGame(remoteRom, remoteSave, ownSave, remoteName);
+            return true;
         } catch (Exception e) {
             connecting = false;
-            fail("Falló el intercambio: " + e.getMessage());
+            try { socket.close(); } catch (Exception ignored) {}
+            fail("Falló el intercambio: " + e.getMessage()
+                    + (host ? "\nSigo esperando: inténtalo otra vez desde el otro teléfono."
+                            : "\nRevisa que ambos estén en la misma WiFi e inténtalo de nuevo."));
+            return false;
         }
     }
 
@@ -460,6 +497,9 @@ public class WifiActivity extends Activity {
         netLabel.setTextColor(Color.WHITE); netLabel.setTextSize(12);
         netLabel.setPadding(dp(10), dp(4), dp(10), dp(4));
         netLabel.setBackgroundColor(0x88000000);
+        netLabel.setSingleLine(true);
+        netLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        netLabel.setMaxWidth(dp(340));
         netLabel.setText("Jugador " + (localPlayer + 1) + " · " + ownRom.getName()
                 + "  vs  " + remoteName);
         root.addView(netLabel, new FrameLayout.LayoutParams(
@@ -512,7 +552,8 @@ public class WifiActivity extends Activity {
 
     private Button padButton(String text, int key) {
         Button b = new Button(this);
-        b.setText(text); b.setTextColor(Color.WHITE); b.setTextSize(16);
+        b.setText(text); b.setContentDescription("Botón " + text);
+        b.setTextColor(Color.WHITE); b.setTextSize(16);
         b.setAllCaps(false); b.setBackground(circle(0x663A2410));
         b.setPadding(0, 0, 0, 0);
         b.setOnTouchListener((v, e) -> {
@@ -548,6 +589,10 @@ public class WifiActivity extends Activity {
             buffers[p] = ByteBuffer.allocateDirect(256 * 224 * 2).order(ByteOrder.nativeOrder());
         renderThread = new Thread(() -> {
             while (running) {
+                if (paused || lifecyclePaused) {
+                    try { Thread.sleep(50); } catch (InterruptedException ignored) {}
+                    continue;
+                }
                 boolean changed = false;
                 for (int p = 0; p < 2; p++) {
                     int wh = MultiplayerNative.copyFrame(p, buffers[p]);
@@ -759,6 +804,16 @@ public class WifiActivity extends Activity {
     }
 
     private void hideBars() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c =
+                    getWindow().getDecorView().getWindowInsetsController();
+            if (c != null) {
+                c.setSystemBarsBehavior(
+                        android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(android.view.WindowInsets.Type.systemBars());
+                return;
+            }
+        }
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
@@ -815,9 +870,26 @@ public class WifiActivity extends Activity {
         return super.onGenericMotionEvent(event);
     }
 
+    @Override protected void onPause() {
+        super.onPause();
+        // En segundo plano pausar en ambos teléfonos: antes seguía corriendo
+        // y gastando batería, y la partida se desincronizaba.
+        currentMask = 0; padMask = 0;
+        if (running && !paused) {
+            lifecyclePaused = true;
+            sendControl(1);
+            setPausedBoth(true, null);
+        }
+    }
+
     @Override protected void onResume() {
         super.onResume();
         if (running) hideBars();
+        if (running && lifecyclePaused) {
+            lifecyclePaused = false;
+            sendControl(2);
+            setPausedBoth(false, null);
+        }
     }
 
     @Override protected void onDestroy() {

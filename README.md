@@ -233,3 +233,24 @@ modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
 - Multijugador local y WiFi: un solo aviso a la pantalla por cuadro (antes
   dos en pantalla dividida), cuadro copiado con su tamaño exacto y botones
   SELECT/START de al menos 48 dp con descripción para accesibilidad.
+
+## Novedades 1.14
+
+- **Barras del sistema**: biblioteca y lobby WiFi ya no quedan bajo la barra
+  de estado ni la de navegación (targetSdk 35); en juego se usa el controlador
+  moderno de barras inmersivas.
+- **Biblioteca**: contador de juegos bajo el título, botón «Agregar ROMs»
+  también en el estado vacío, posición de desplazamiento conservada al cambiar
+  tema/vista/búsqueda y carátulas que llegan a todas las celdas que las esperan.
+- **Personalizar** con botones consistentes redondeados de 52 dp; deslizadores
+  y campos con descripción/tamaño accesible.
+- **Seguridad de guardados**: importar respaldo pide confirmación (reemplaza
+  partidas/estados/carátulas del mismo nombre), guardar estado sobre una ranura
+  ocupada y reiniciar juego (individual y multijugador) piden confirmación;
+  carátula nueva nunca borra la anterior antes de estar segura; imagen de un
+  ZIP se decodifica reducida para no agotar memoria.
+- **WiFi**: botón «Cancelar y volver» en el lobby, IP manual validada con
+  aviso claro, anfitrión que sigue esperando si un intento de conexión falla,
+  pausa coordinada en ambos teléfonos al pasar a segundo plano y botones con
+  descripción. Multijugador local: render/audio detenidos en pausa/segundo
+  plano (batería) y botones soltados al salir.
