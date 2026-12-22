@@ -69,27 +69,70 @@ public class MainActivity extends Activity {
     private boolean pendingSystemScan = false;
     private volatile String lastScanError = "";
     private String searchQuery = "";
-    /** Carátulas fuera del hilo UI: decodificar PNG al desplazar causaba tirones. */
-    private final java.util.concurrent.ExecutorService coverExec =
-            java.util.concurrent.Executors.newFixedThreadPool(4);
+    /** Carátulas fuera del hilo UI; hilos según núcleos/RAM del celular. */
+    private java.util.concurrent.ExecutorService coverExec;
     /** Celdas esperando cada carátula: si dos celdas piden la misma, ambas la reciben. */
     private final java.util.Map<String, java.util.List<ImageView>> coversWaiting =
             java.util.Collections.synchronizedMap(new java.util.HashMap<>());
-    /** Caché de carátulas: sin ella cada celda decodificaba el PNG al desplazar. */
-    private final android.util.LruCache<String, Bitmap> coverCache =
-            new android.util.LruCache<String, Bitmap>(16 * 1024 * 1024) {
-                @Override protected int sizeOf(String key, Bitmap bmp) {
-                    return bmp.getByteCount();
-                }
-            };
+    /** Caché de carátulas dimensionada a la RAM real (gama baja incluida). */
+    private android.util.LruCache<String, Bitmap> coverCache;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        initDeviceBudget();
         prefs = new Prefs(this);
         romDir = new File(getFilesDir(), "roms"); romDir.mkdirs();
         coverDir = new File(getFilesDir(), "covers"); coverDir.mkdirs();
         buildUi();
         autoScanSavedFolder();
+    }
+
+    /**
+     * Presupuesto según el equipo: en celulares de gama baja o con poca RAM
+     * se usan menos hilos y una caché chica para no cerrar por memoria;
+     * en gama media/alta se conserva la fluidez de la biblioteca.
+     * La GPU (Mali/Adreno/PowerVR) no manda: el render es por software
+     * RGB565, sin OpenGL/Vulkan que pueda fallar por driver.
+     */
+    private void initDeviceBudget() {
+        int cacheMb = 16;
+        int threads = 4;
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager)
+                    getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                int memoryClass = am.getMemoryClass();
+                cacheMb = Math.max(4, Math.min(16, memoryClass / 8));
+                if (am.isLowRamDevice()) {
+                    cacheMb = Math.min(cacheMb, 6);
+                    threads = 2;
+                }
+            }
+        } catch (Exception ignored) {}
+        int cores = Runtime.getRuntime().availableProcessors();
+        if (cores > 0 && cores <= 4) threads = Math.min(threads, 2);
+        coverExec = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        coverCache = new android.util.LruCache<String, Bitmap>(cacheMb * 1024 * 1024) {
+            @Override protected int sizeOf(String key, Bitmap bmp) {
+                return bmp.getByteCount();
+            }
+        };
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (coverCache != null) {
+            if (level >= TRIM_MEMORY_MODERATE) coverCache.evictAll();
+            else if (level >= TRIM_MEMORY_UI_HIDDEN) coverCache.trimToSize(
+                    Math.max(1, coverCache.maxSize() / 2));
+        }
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration cfg) {
+        super.onConfigurationChanged(cfg);
+        // Tablet, plegable, TV o giro: reconstruir biblioteca sin perder
+        // búsqueda/filtros (viven en prefs/campos, no en la vista).
+        if (prefs != null) buildUi();
     }
 
     /** Carpetas SAF guardadas (varias; migra la única de versiones anteriores). */
@@ -108,7 +151,7 @@ public class MainActivity extends Activity {
         java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
         for (Uri u : savedFolders()) set.add(u.toString());
         set.add(tree.toString());
-        prefs.set("carpetasRoms", String.join("\n", set));
+        prefs.set("carpetasRoms", Compat.join("\n", set));
         prefs.set("carpetaRoms", tree.toString());
     }
 
@@ -440,13 +483,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(fondo());
         // targetSdk 35 dibuja tras las barras del sistema: sin esto el título
         // quedaba bajo la barra de estado y la última fila bajo la de navegación.
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            android.graphics.Insets bars = insets.getInsets(
-                    android.view.WindowInsets.Type.systemBars()
-                            | android.view.WindowInsets.Type.displayCutout());
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            return insets;
-        });
+Compat.applyInsets(root, 0, 0, 0, 0);
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -725,7 +762,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        coverExec.shutdownNow();
+        if (coverExec != null) coverExec.shutdownNow();
         super.onDestroy();
     }
 
@@ -2055,8 +2092,12 @@ public class MainActivity extends Activity {
             startActivityForResult(in, REQ_BACKUP_IN);
         });
 
+        addSection(box, "📱 Compatibilidad");
+        addSettingButton(box, "📱 Este equipo: arquitectura, Android, RAM y controles",
+                v -> showDeviceInfo());
+
         TextView about = new TextView(this);
-        about.setText("\nOrange GBA 1.19 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+        about.setText("\nOrange GBA 1.20 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
                 "Interfaz y puente propios. Sin juegos incluidos.");
@@ -2065,6 +2106,62 @@ public class MainActivity extends Activity {
 
         new AlertDialog.Builder(this).setTitle("⚙ Ajustes y personalizar").setView(scroll)
                 .setPositiveButton("Listo", null).show();
+    }
+
+    /** Ficha visible del equipo: qué arquitectura usa y qué se detectó. */
+    private void showDeviceInfo() {
+        StringBuilder msg = new StringBuilder();
+        msg.append("Equipo: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                .append("\nAndroid ").append(Build.VERSION.RELEASE)
+                .append(" (API ").append(Build.VERSION.SDK_INT).append(')');
+        msg.append("\nArquitecturas del equipo: ")
+                .append(Compat.join(", ", Arrays.asList(Build.SUPPORTED_ABIS)));
+        msg.append("\nAPK universal: arm64-v8a, armeabi-v7a, x86_64 y x86");
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager)
+                    getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                android.app.ActivityManager.MemoryInfo mi =
+                        new android.app.ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                msg.append("\nRAM total: ").append(mi.totalMem / (1024 * 1024))
+                        .append(" MB · libre: ").append(mi.availMem / (1024 * 1024))
+                        .append(" MB");
+                msg.append("\nGama baja (low RAM): ")
+                        .append(am.isLowRamDevice() ? "sí, caché/hilos reducidos" : "no");
+            }
+        } catch (Exception ignored) {}
+        msg.append("\nNúcleos CPU: ").append(Runtime.getRuntime().availableProcessors());
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        msg.append("\nPantalla: ").append(dm.widthPixels).append('×').append(dm.heightPixels)
+                .append(" · ").append(dm.densityDpi).append(" dpi");
+        try {
+            java.util.LinkedHashSet<String> inputs = new java.util.LinkedHashSet<>();
+            for (int id : android.view.InputDevice.getDeviceIds()) {
+                android.view.InputDevice d = android.view.InputDevice.getDevice(id);
+                if (d == null) continue;
+                int src = d.getSources();
+                if ((src & android.view.InputDevice.SOURCE_GAMEPAD) != 0
+                        || (src & android.view.InputDevice.SOURCE_JOYSTICK) != 0)
+                    inputs.add("mando");
+                if ((src & android.view.InputDevice.SOURCE_KEYBOARD) != 0
+                        && d.getKeyboardType() == android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC)
+                    inputs.add("teclado");
+                if ((src & android.view.InputDevice.SOURCE_MOUSE) != 0) inputs.add("ratón");
+                if ((src & android.view.InputDevice.SOURCE_STYLUS) != 0) inputs.add("stylus");
+            }
+            msg.append("\nEntradas detectadas: ")
+                    .append(inputs.isEmpty() ? "táctil" : Compat.join(", ", inputs));
+        } catch (Exception ignored) {}
+        msg.append("\nTeclado en juego: flechas, Z=A, X=B, A=L, S=R, ")
+                .append("Enter=Start, Shift=Select.");
+        msg.append("\nRender por software RGB565: no depende de GPU ")
+                .append("Mali/Adreno/PowerVR ni de drivers OpenGL/Vulkan.");
+        new AlertDialog.Builder(this)
+                .setTitle("📱 Compatibilidad de este equipo")
+                .setMessage(msg.toString())
+                .setPositiveButton("Listo", null)
+                .show();
     }
 
     private void addSection(LinearLayout box, String text) {

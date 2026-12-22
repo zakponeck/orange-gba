@@ -15,12 +15,19 @@ if [ ! -d "$WORK/mgba/.git" ]; then
 fi
 git -C "$WORK/mgba" fetch --depth 1 origin "$MGBA_COMMIT" || true
 git -C "$WORK/mgba" checkout -q "$MGBA_COMMIT"
+# Carpetas por API: reutilizar objetos de otra API deja símbolos viejos
+# (p. ej. strtof_l de API 26) y rompe el enlace en Android 7.
 
-for ABI in arm64-v8a armeabi-v7a; do
+# APK universal: celulares ARM 64/32 y equipos Intel/Chromebook/emulador x86.
+# ABIS puede limitarse para pruebas, p. ej. ABIS="arm64-v8a" ./build.sh
+ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64 x86}"
+rm -rf "$WORK/apk/lib"
+for ABI in $ABIS; do
   echo "=== Núcleo mGBA $ABI ==="
-  cmake -S "$WORK/mgba" -B "$WORK/mgba-build-$ABI" \
+  cmake -S "$WORK/mgba" -B "$WORK/mgba-build-$ABI-api24" \
     -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-    -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 \
+    -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-24 \
+    -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG" \
     -DBUILD_LIBRETRO=ON -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_PYTHON=OFF \
@@ -28,26 +35,31 @@ for ABI in arm64-v8a armeabi-v7a; do
     -DUSE_FFMPEG=OFF -DUSE_SQLITE3=OFF -DUSE_ZLIB=OFF -DUSE_PNG=OFF \
     -DUSE_ELF=OFF -DUSE_GDB_STUB=OFF -DUSE_DEBUGGERS=OFF \
     -DENABLE_SCRIPTING=OFF -DM_CORE_GB=ON -DM_CORE_GBA=ON
-  cmake --build "$WORK/mgba-build-$ABI" -j"$(nproc)" --target mgba_libretro
+  cmake --build "$WORK/mgba-build-$ABI-api24" -j"$(nproc)" --target mgba_libretro
   mkdir -p "$WORK/apk/lib/$ABI"
-  cp "$WORK/mgba-build-$ABI/mgba_libretro.so" "$WORK/apk/lib/$ABI/libmgba.so"
+  cp "$WORK/mgba-build-$ABI-api24/mgba_libretro.so" "$WORK/apk/lib/$ABI/libmgba.so"
   "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$WORK/apk/lib/$ABI/libmgba.so" || true
 
   echo "=== Puente Orange $ABI ==="
   case "$ABI" in
-    arm64-v8a)   TRIPLE=aarch64-linux-android26 ;;
-    armeabi-v7a) TRIPLE=armv7a-linux-androideabi26 ;;
+    arm64-v8a)   TRIPLE=aarch64-linux-android24 ;;
+    armeabi-v7a) TRIPLE=armv7a-linux-androideabi24 ;;
+    x86_64)      TRIPLE=x86_64-linux-android24 ;;
+    x86)         TRIPLE=i686-linux-android24 ;;
+    *) echo "ABI no soportada: $ABI" >&2; exit 1 ;;
   esac
   "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" \
     --target="$TRIPLE" -O3 -DNDEBUG -fPIC -shared \
+    -Wl,-z,max-page-size=16384 \
     -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
     app/src/main/cpp/orange_bridge.c \
     -o "$WORK/apk/lib/$ABI/liborange.so" -ldl -llog
 
   echo "=== Multijugador local (mGBA nativo estático) $ABI ==="
-  cmake -S "$WORK/mgba" -B "$WORK/mgba-mp-$ABI" \
+  cmake -S "$WORK/mgba" -B "$WORK/mgba-mp-$ABI-api24" \
     -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-    -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 \
+    -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-24 \
+    -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -DCOLOR_16_BIT -DCOLOR_5_6_5" \
     -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -DCOLOR_16_BIT -DCOLOR_5_6_5" \
@@ -59,15 +71,15 @@ for ABI in arm64-v8a armeabi-v7a; do
     -DENABLE_SCRIPTING=OFF -DUSE_LUA=OFF -DUSE_DISCORD_RPC=OFF \
     -DUSE_LZMA=OFF -DUSE_JSON_C=OFF -DBUILD_GL=OFF -DBUILD_GLES2=OFF -DBUILD_GLES3=OFF \
     -DM_CORE_GB=ON -DM_CORE_GBA=ON
-  cmake --build "$WORK/mgba-mp-$ABI" -j"$(nproc)" --target mgba
+  cmake --build "$WORK/mgba-mp-$ABI-api24" -j"$(nproc)" --target mgba
   "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" \
     --target="$TRIPLE" -O3 -DNDEBUG -DCOLOR_16_BIT -DCOLOR_5_6_5 \
     -DBUILD_STATIC -DENABLE_DIRECTORIES -DENABLE_VFS -DENABLE_VFS_FD -DM_CORE_GB -DM_CORE_GBA -DUSE_PTHREADS \
-    -fPIC -shared \
+    -fPIC -shared -Wl,-z,max-page-size=16384 \
     -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
-    -I"$WORK/mgba/include" -I"$WORK/mgba-mp-$ABI/include" \
+    -I"$WORK/mgba/include" -I"$WORK/mgba-mp-$ABI-api24/include" \
     app/src/main/cpp/orange_mp.c \
-    "$WORK/mgba-mp-$ABI/libmgba.a" \
+    "$WORK/mgba-mp-$ABI-api24/libmgba.a" \
     -o "$WORK/apk/lib/$ABI/liborangemp.so" -lm -llog
   "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$WORK/apk/lib/$ABI/liborangemp.so" || true
 done
@@ -96,13 +108,13 @@ PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar"
 "$BT/aapt2" compile --dir app/src/main/res -o "$WORK/res.zip"
 "$BT/aapt2" link -o "$WORK/unsigned.apk" -I "$PLATFORM" \
   --manifest app/src/main/AndroidManifest.xml -A app/src/main/assets "$WORK/res.zip" \
-  --java "$WORK/gen" --min-sdk-version 26 --target-sdk-version 35
+  --java "$WORK/gen" --min-sdk-version 24 --target-sdk-version 35
 
 # 3) Java -> dex
 mkdir -p "$WORK/classes"
 find app/src/main/java "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
 javac -encoding UTF-8 -source 17 -target 17 -cp "$PLATFORM:$DEPS_CP" -d "$WORK/classes" @"$WORK/sources.txt"
-"$BT/d8" --lib "$PLATFORM" --min-api 26 --output "$WORK" $(find "$WORK/classes" -name '*.class') "$DEPS"/*.jar
+"$BT/d8" --lib "$PLATFORM" --min-api 24 --output "$WORK" $(find "$WORK/classes" -name '*.class') "$DEPS"/*.jar
 
 # 4) Empaquetar, alinear y firmar
 cp "$WORK/unsigned.apk" "$WORK/orange.apk"
@@ -151,6 +163,16 @@ bad = [i.filename for i in z.infolist()
        and i.compress_type != zipfile.ZIP_STORED]
 assert not bad, f"Comprimidos (deben ir stored): {bad}"
 print("resources.arsc y librerías .so: stored OK")
+PYEOF
+python3 - "$OUT" $ABIS <<'PYEOF'
+import sys, zipfile
+apk, abis = sys.argv[1], sys.argv[2:]
+z = zipfile.ZipFile(apk)
+for abi in abis:
+    for lib in ("libmgba.so", "liborange.so", "liborangemp.so"):
+        name = f"lib/{abi}/{lib}"
+        assert name in z.namelist(), f"Falta {name} en el APK universal"
+print("Arquitecturas en APK:", ", ".join(abis))
 PYEOF
 ls -lh "$OUT"
 echo "APK listo: $OUT"

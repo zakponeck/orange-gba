@@ -271,16 +271,7 @@ public class MultiplayerActivity extends Activity {
         if (rate <= 0) rate = 48000;
         int min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT);
-        audio = new AudioTrack.Builder()
-                .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                .setAudioFormat(new AudioFormat.Builder()
-                        .setSampleRate(rate)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-                .setBufferSizeInBytes(Math.max(min, rate / 5))
-                .build();
+audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
         audio.play();
         audioThread = new Thread(() -> {
             short[] buf = new short[4096];
@@ -386,6 +377,14 @@ public class MultiplayerActivity extends Activity {
             case KeyEvent.KEYCODE_DPAD_DOWN: return MultiplayerNative.DOWN;
             case KeyEvent.KEYCODE_DPAD_LEFT: return MultiplayerNative.LEFT;
             case KeyEvent.KEYCODE_DPAD_RIGHT: return MultiplayerNative.RIGHT;
+            case KeyEvent.KEYCODE_Z: case KeyEvent.KEYCODE_J: return MultiplayerNative.A;
+            case KeyEvent.KEYCODE_X: case KeyEvent.KEYCODE_K: return MultiplayerNative.B;
+            case KeyEvent.KEYCODE_A: case KeyEvent.KEYCODE_Q: return MultiplayerNative.L;
+            case KeyEvent.KEYCODE_S: case KeyEvent.KEYCODE_W: return MultiplayerNative.R;
+            case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                return MultiplayerNative.START;
+            case KeyEvent.KEYCODE_SHIFT_LEFT: case KeyEvent.KEYCODE_SHIFT_RIGHT:
+                return MultiplayerNative.SELECT;
             default: return 0;
         }
     }

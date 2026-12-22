@@ -17,7 +17,6 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
 import android.os.Bundle;
-import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -419,7 +418,7 @@ public class EmulatorActivity extends Activity {
                 Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
                 if (v != null && v.hasVibrator()) {
                     int amp = Math.max(1, Math.min(255, Math.round(level * 255)));
-                    v.vibrate(VibrationEffect.createOneShot(45, amp));
+                    Compat.vibrate(v, 45, amp);
                 }
             } catch (Exception ignored) {}
         }
@@ -429,18 +428,10 @@ public class EmulatorActivity extends Activity {
         int rate = 65536;
         int minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT);
-        audio = new AudioTrack.Builder()
-                .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                .setAudioFormat(new AudioFormat.Builder()
-                        .setSampleRate(rate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(prefs.opcion("audioLowLatency", false) ? Math.max(minBuf, rate / 20) : Math.max(minBuf, rate / 5))
-                .setPerformanceMode(prefs.opcion("audioLowLatency", false) ? AudioTrack.PERFORMANCE_MODE_LOW_LATENCY : AudioTrack.PERFORMANCE_MODE_NONE)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build();
+        boolean lowLatency = prefs.opcion("audioLowLatency", false);
+        audio = Compat.audioTrack(rate,
+                lowLatency ? Math.max(minBuf, rate / 20) : Math.max(minBuf, rate / 5),
+                lowLatency);
         audio.play();
     }
 
@@ -1011,6 +1002,20 @@ public class EmulatorActivity extends Activity {
                             ok = true;
                         }
                     }
+                    if (ok && Build.VERSION.SDK_INT < 29) {
+                        // Android 7-9: carpeta propia en Películas, sin permiso extra.
+                        File dir = new File(getExternalFilesDir(
+                                Environment.DIRECTORY_MOVIES), "OrangeGBA");
+                        dir.mkdirs();
+                        ok = false;
+                        try (FileOutputStream out = new FileOutputStream(
+                                new File(dir, tmp.getName()));
+                             FileInputStream in = new FileInputStream(tmp)) {
+                            byte[] buf = new byte[65536]; int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                            ok = true;
+                        }
+                    }
                     tmp.delete();
                     for (Bitmap f : frames) f.recycle();
                     boolean doneMp4 = ok;
@@ -1545,6 +1550,15 @@ public class EmulatorActivity extends Activity {
             case KeyEvent.KEYCODE_DPAD_DOWN: return Native.DOWN;
             case KeyEvent.KEYCODE_DPAD_LEFT: return Native.LEFT;
             case KeyEvent.KEYCODE_DPAD_RIGHT: return Native.RIGHT;
+            // Teclado físico (Chromebook/TV/OTG): Z=A, X=B, A=L, S=R.
+            case KeyEvent.KEYCODE_Z: case KeyEvent.KEYCODE_J: return Native.A;
+            case KeyEvent.KEYCODE_X: case KeyEvent.KEYCODE_K: return Native.B;
+            case KeyEvent.KEYCODE_A: case KeyEvent.KEYCODE_Q: return Native.L;
+            case KeyEvent.KEYCODE_S: case KeyEvent.KEYCODE_W: return Native.R;
+            case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                return Native.START;
+            case KeyEvent.KEYCODE_SHIFT_LEFT: case KeyEvent.KEYCODE_SHIFT_RIGHT:
+                return Native.SELECT;
             default: return -1;
         }
     }
@@ -1989,8 +2003,7 @@ public class EmulatorActivity extends Activity {
                     pressed[i] = now[i];
                     changed = true;
                     if (now[i] && prefs.vibracion() && vibrator != null) {
-                        vibrator.vibrate(VibrationEffect.createOneShot(15,
-                                VibrationEffect.DEFAULT_AMPLITUDE));
+Compat.vibrate(vibrator, 15, 128);
                     }
                 }
             }

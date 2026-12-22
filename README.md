@@ -23,6 +23,28 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.20
+
+- **APK universal de arquitecturas**: un solo APK con núcleo y puentes
+  nativos para **arm64-v8a** (celulares modernos), **armeabi-v7a**
+  (celulares 32 bits), **x86_64** y **x86** (Intel, Chromebook y
+  emuladores). Android elige solo la arquitectura del equipo.
+- **Android 7.0 en adelante** (antes 8.0): puentes de compatibilidad para
+  insets/notch, vibración y audio en Android 7-10, sin perder gestos ni
+  barras del sistema en Android 11-15.
+- **Gama baja/media/alta**: caché de carátulas e hilos según RAM y núcleos
+  reales, limpieza de caché al faltar memoria y librerías alineadas a
+  páginas de 16 KB para celulares nuevos.
+- **Celular, tablet, plegable y TV**: biblioteca sin orientación bloqueada,
+  hardware opcional en el manifiesto (Bluetooth, Wi-Fi, sensores,
+  micrófono, táctil y mando no bloquean la instalación), entrada Leanback
+  y teclado físico en juego (flechas, Z=A, X=B, A=L, S=R, Enter=Start,
+  Shift=Select), además de mando Bluetooth/USB, ratón y stylus táctiles.
+- Render por software RGB565: no depende de GPU Mali/Adreno/PowerVR ni de
+  drivers OpenGL/Vulkan. En Ajustes → Compatibilidad se ve la arquitectura,
+  Android, RAM, pantalla y entradas detectadas en ese equipo.
+- Núcleo mGBA acreditado; sin juegos ni BIOS.
+
 ## Novedades 1.19
 
 - Inicio claro: tarjeta **Continuar jugando** con el último juego y accesos
@@ -61,7 +83,8 @@ export ANDROID_HOME=/ruta/al/sdk
 ```
 
 El script descarga mGBA en el commit fijado, compila el núcleo para
-arm64-v8a y armeabi-v7a, compila el puente y la interfaz, y firma el APK con
+arm64-v8a, armeabi-v7a, x86_64 y x86 (APK universal; `ABIS=` puede limitarlo
+para pruebas), compila los puentes y la interfaz, y firma el APK con
 la llave del proyecto (secretos `ORANGE_KEYSTORE_BASE64` /
 `ORANGE_KEYSTORE_PASSWORD` en GitHub Actions; ver `docs/build.yml`).
 

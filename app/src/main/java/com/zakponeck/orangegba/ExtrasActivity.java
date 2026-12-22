@@ -45,9 +45,10 @@ public class ExtrasActivity extends Activity {
         ScrollView scroll=new ScrollView(this); scroll.setBackgroundColor(Prefs.TEMA_FONDO[prefs.tema()]);
         box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(16),dp(16),dp(16),dp(32));
         scroll.addView(box); setContentView(scroll);
-        scroll.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout()); v.setPadding(bars.left,bars.top,bars.right,bars.bottom); return insets;});
+        Compat.applyInsets(scroll,0,0,0,0);
         build();
     }
+    @Override public void onConfigurationChanged(android.content.res.Configuration cfg){super.onConfigurationChanged(cfg); if(box!=null)build();}
     private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density);}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private TextView title(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextColor(Color.WHITE);t.setTextSize(size);t.setTypeface(null,android.graphics.Typeface.BOLD);t.setPadding(0,dp(14),0,dp(6));box.addView(t);return t;}
@@ -219,7 +220,7 @@ public class ExtrasActivity extends Activity {
         button("🔎 Buscar duplicados exactos",v->findDuplicates());
         button("🏷 Ver etiquetas usadas",v->{
             TreeSet<String> all=new TreeSet<>();for(File f:roms())for(String t:prefs.texto("tags:"+f.getName(),"").split(","))if(!t.trim().isEmpty())all.add(t.trim());
-            status.setText(all.isEmpty()?"Sin etiquetas todavía. Abre un juego → Tercera ronda → Etiquetas.":"Etiquetas: "+String.join(", ",all));
+            status.setText(all.isEmpty()?"Sin etiquetas todavía. Abre un juego → Tercera ronda → Etiquetas.":"Etiquetas: "+Compat.join(", ",all));
         });
     }
     private void findDuplicates(){
