@@ -23,6 +23,21 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.21
+
+- **Controles sin recortes**: al mover o aumentar un botón, su centro se
+  limita por el ancho/alto real del botón (antes era 3%-97% fijo y al crecer
+  se borraba un lado en el borde). El tamaño también tiene tope por pantalla
+  para que el botón completo siempre quepa.
+- **Editor en ☰ → Controles**: arrastrar cualquier botón por toda la
+  pantalla sin salto al tocarlo, pellizcar sobre un botón para su tamaño
+  individual (50%-250%), arrastrar/pellizcar en zona vacía para mover o
+  redimensionar **todos**, tamaño general hasta «Muy grande», opacidad
+  20%-100%, perfil por juego, perfiles separados vertical/horizontal y
+  restablecer esta orientación o todos. Multitouch y menú ☰ se conservan.
+- Sobre la v1.20 universal (arm64/armeabi-v7a/x86_64/x86, Android 7+).
+  Núcleo mGBA acreditado; sin juegos ni BIOS.
+
 ## Novedades 1.20
 
 - **APK universal de arquitecturas**: un solo APK con núcleo y puentes

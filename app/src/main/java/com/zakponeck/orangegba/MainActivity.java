@@ -2027,9 +2027,9 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         addSection(box, "🕹 Controles");
         addChoiceSetting(box, "🕹 Estilo de botones", Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
                 i -> prefs.set("estiloBoton", i));
-        addSlider(box, "Opacidad de botones", prefs.opacidad(), 30, 100,
+        addSlider(box, "Opacidad de botones", prefs.opacidad(), 20, 100,
                 v -> prefs.set("opacidad", v));
-        addSlider(box, "Tamaño de botones", prefs.tamanoBotones(), 70, 140,
+        addSlider(box, "Tamaño de botones", prefs.tamanoBotones(), 60, 160,
                 v -> prefs.set("tamano", v));
         addChoiceSetting(box, "🔘 Tamaño preferido (Chico/Mediano/Grande)",
                 Prefs.TAMANOS_BOTONES, prefs.tamanoPreset(),

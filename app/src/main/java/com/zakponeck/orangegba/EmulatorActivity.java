@@ -1154,6 +1154,92 @@ public class EmulatorActivity extends Activity {
         synchronized (coreLock) { return Native.unserialize(data); }
     }
 
+    /** Editor de controles: mover/redimensionar sin recortes, opacidad, perfiles y restablecer. */
+    private void showControlsDialog(boolean wasPaused) {
+        paused = true;
+        String[] opts = {
+                "✋ Mover y redimensionar botones",
+                "🔘 Tamaño de todos: " + Prefs.TAMANOS_BOTONES[prefs.tamanoPreset()],
+                "🌫 Opacidad: " + prefs.opacidad() + "%",
+                "👤 Perfil por juego: " + (prefs.perfilPorJuego() ? "Activado" : "Desactivado")
+                        + " · orientación: " + (isVertical() ? "vertical" : "horizontal"),
+                "↺ Restablecer controles de esta orientación",
+                "🗑 Restablecer todos los controles"};
+        new AlertDialog.Builder(this)
+                .setTitle("Controles táctiles")
+                .setItems(opts, (d, w) -> {
+                    switch (w) {
+                        case 0:
+                            if (controls != null) controls.setEditMode(true);
+                            toast("Arrastra un botón · pellizca sobre él para su tamaño · arrastra/pellizca en vacío para todos · ☰ para terminar");
+                            paused = true;
+                            break;
+                        case 1:
+                            new AlertDialog.Builder(this).setTitle("Tamaño de todos los botones")
+                                    .setSingleChoiceItems(Prefs.TAMANOS_BOTONES, prefs.tamanoPreset(),
+                                            (dd, ww) -> {
+                                                prefs.set("tamano", Prefs.TAMANO_BOTONES_VALOR[ww]);
+                                                if (controls != null) { controls.clampAll(); controls.invalidate(); }
+                                                dd.dismiss(); showControlsDialog(wasPaused);
+                                            })
+                                    .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
+                            break;
+                        case 2: {
+                            String[] vals = {"20%", "35%", "50%", "70%", "85%", "100%"};
+                            int[] nums = {20, 35, 50, 70, 85, 100};
+                            int sel = 4;
+                            for (int i = 0; i < nums.length; i++)
+                                if (Math.abs(nums[i] - prefs.opacidad()) < Math.abs(nums[sel] - prefs.opacidad())) sel = i;
+                            new AlertDialog.Builder(this).setTitle("Opacidad de botones")
+                                    .setSingleChoiceItems(vals, sel,
+                                            (dd, ww) -> {
+                                                prefs.set("opacidad", nums[ww]);
+                                                if (controls != null) controls.invalidate();
+                                                dd.dismiss(); showControlsDialog(wasPaused);
+                                            })
+                                    .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
+                            break;
+                        }
+                        case 3:
+                            if (controls != null) controls.saveAllPositions();
+                            prefs.set("perfilPorJuego", !prefs.perfilPorJuego());
+                            if (controls != null) { controls.loadPositions(); controls.clampAll(); controls.invalidate(); }
+                            toast(prefs.perfilPorJuego()
+                                    ? "Perfil de controles solo para este juego"
+                                    : "Perfil de controles general");
+                            showControlsDialog(wasPaused);
+                            break;
+                        case 4:
+                            new AlertDialog.Builder(this)
+                                    .setTitle("Restablecer esta orientación")
+                                    .setMessage("Los botones vuelven a su posición y tamaño normales solo en "
+                                            + (isVertical() ? "vertical" : "horizontal") + ".")
+                                    .setPositiveButton("Restablecer", (dd, ww) -> {
+                                        if (controls != null) controls.resetCurrentOrientation();
+                                        toast("Controles restablecidos");
+                                        showControlsDialog(wasPaused);
+                                    })
+                                    .setNegativeButton("Cancelar", (dd, ww) -> showControlsDialog(wasPaused))
+                                    .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
+                            break;
+                        default:
+                            new AlertDialog.Builder(this)
+                                    .setTitle("Restablecer todos los controles")
+                                    .setMessage("Se borran posiciones y tamaños guardados en vertical, horizontal y perfiles por juego.")
+                                    .setPositiveButton("Restablecer todo", (dd, ww) -> {
+                                        if (controls != null) controls.resetAllControls();
+                                        toast("Todos los controles restablecidos");
+                                        showControlsDialog(wasPaused);
+                                    })
+                                    .setNegativeButton("Cancelar", (dd, ww) -> showControlsDialog(wasPaused))
+                                    .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
+                            break;
+                    }
+                })
+                .setOnCancelListener(d -> paused = wasPaused)
+                .show();
+    }
+
     private void showMenu() {
         boolean wasPaused = paused;
         paused = true;
@@ -1166,7 +1252,7 @@ public class EmulatorActivity extends Activity {
                 recording ? "⏹ Detener grabación GIF" : "🎞 Grabar GIF corto",
                 "✨ Trucos",
                 "📺 Filtro: " + Prefs.FILTROS[prefs.filtroPantalla()],
-                controls != null && controls.editMode ? "✔ Terminar de mover botones" : "✋ Mover botones",
+                controls != null && controls.editMode ? "✔ Terminar de mover botones" : "🎛 Controles: mover, tamaño y opacidad",
                 "↺ Reiniciar juego",
                 "🕹 Estilo de botones: " + Prefs.ESTILOS_BOTON[prefs.estiloBoton()],
                 "🔘 Tamaño de botones: " + Prefs.TAMANOS_BOTONES[prefs.tamanoPreset()],
@@ -1213,11 +1299,13 @@ public class EmulatorActivity extends Activity {
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
                             break;
                         case 9:
-                            if (controls != null) controls.setEditMode(!controls.editMode);
-                            toast(controls != null && controls.editMode ?
-                                    "Juego en pausa · arrastra para mover · pellizca con 2 dedos para tamaño · ☰ para terminar" : "Botones guardados");
-                            // Mover botones con el juego corriendo hacía perder la partida.
-                            paused = controls != null && controls.editMode ? true : wasPaused;
+                            if (controls != null && controls.editMode) {
+                                controls.setEditMode(false);
+                                toast("Botones guardados");
+                                paused = wasPaused;
+                            } else {
+                                showControlsDialog(wasPaused);
+                            }
                             break;
                         case 10:
                             new AlertDialog.Builder(this)
@@ -1247,7 +1335,7 @@ public class EmulatorActivity extends Activity {
                         case 12:
                             new AlertDialog.Builder(this).setTitle("Tamaño de botones")
                                     .setSingleChoiceItems(Prefs.TAMANOS_BOTONES, prefs.tamanoPreset(),
-                                            (dd, ww) -> { prefs.set("tamano", Prefs.TAMANO_BOTONES_VALOR[ww]); controls.invalidate(); dd.dismiss(); paused = wasPaused; })
+                                            (dd, ww) -> { prefs.set("tamano", Prefs.TAMANO_BOTONES_VALOR[ww]); controls.clampAll(); controls.invalidate(); dd.dismiss(); paused = wasPaused; })
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
                             break;
                         case 13:
@@ -1694,8 +1782,10 @@ public class EmulatorActivity extends Activity {
                 Native.UP, Native.DOWN, Native.LEFT, Native.RIGHT, Native.A, Native.L, Native.R};
         private Vibrator vibrator;
         boolean editMode = false;
-        private int dragIndex = -1;
+        private int dragIndex = -1; // -2 = mover/redimensionar todos
         private float pinchStartDist = 0, pinchStartScale = 1f;
+        private float dragOffsetX = 0, dragOffsetY = 0, lastGroupX = 0, lastGroupY = 0;
+        private final float[] groupStartScales = new float[btns.length];
         private long lastTapMs = 0; private float gestureDownY = 0; private long gestureDownMs = 0;
 
         ControlsView(Context c) {
@@ -1750,6 +1840,7 @@ public class EmulatorActivity extends Activity {
                 b.fy = prefs.posY(key, b.fy);
                 b.scale = prefs.escalaBoton(key);
             }
+            clampAll();
         }
 
         private void applyVerticalDefaults() {
@@ -1767,16 +1858,61 @@ public class EmulatorActivity extends Activity {
         void setEditMode(boolean enabled) {
             editMode = enabled;
             dragIndex = -1;
-            if (!enabled) {
-                for (Btn b : btns) {
-                    String key = controlKey(b);
-                    prefs.set("posx:" + key, b.fx);
-                    prefs.set("posy:" + key, b.fy);
-                    prefs.set("bscale:" + key, b.scale);
-                }
-            }
+            pinchStartDist = 0;
+            if (!enabled) saveAllPositions();
             invalidate();
         }
+
+        void saveAllPositions() {
+            clampAll();
+            for (Btn b : btns) {
+                String key = controlKey(b);
+                prefs.set("posx:" + key, b.fx);
+                prefs.set("posy:" + key, b.fy);
+                prefs.set("bscale:" + key, b.scale);
+            }
+        }
+
+        void resetCurrentOrientation() {
+            android.content.SharedPreferences sp =
+                    getContext().getSharedPreferences("orange", Context.MODE_PRIVATE);
+            android.content.SharedPreferences.Editor e = sp.edit();
+            for (Btn b : btns) {
+                String key = controlKey(b);
+                e.remove("posx:" + key); e.remove("posy:" + key); e.remove("bscale:" + key);
+            }
+            e.apply();
+            loadPositions(); clampAll(); invalidate();
+        }
+
+        void resetAllControls() {
+            prefs.borrarPosiciones();
+            loadPositions(); clampAll(); invalidate();
+        }
+
+        private float halfW(Btn b) { return radius(b) * (b.rect ? 1.5f : 1f); }
+        private float halfH(Btn b) { return radius(b) * (b.rect ? 0.75f : 1f); }
+
+        /** Centro limitado por el tamaño REAL del botón: nunca se recorta en un borde. */
+        private float clampCenterX(Btn b, float cx) {
+            int w = getWidth();
+            if (w <= 0) return cx;
+            float hw = halfW(b) + dp(3);
+            if (hw * 2 >= w) return w / 2f;
+            return Math.max(hw, Math.min(w - hw, cx));
+        }
+        private float clampCenterY(Btn b, float cy) {
+            int h = getHeight();
+            if (h <= 0) return cy;
+            float hh = halfH(b) + dp(3);
+            if (hh * 2 >= h) return h / 2f;
+            return Math.max(hh, Math.min(h - hh, cy));
+        }
+        private void clampBtn(Btn b) {
+            if (getWidth() > 0) b.fx = clampCenterX(b, b.fx * getWidth()) / getWidth();
+            if (getHeight() > 0) b.fy = clampCenterY(b, b.fy * getHeight()) / getHeight();
+        }
+        void clampAll() { for (Btn b : btns) clampBtn(b); }
 
         private boolean visible(int i) {
             return prefs.macros() || i < 10;
@@ -1808,18 +1944,26 @@ public class EmulatorActivity extends Activity {
 
         private float radius(Btn b) {
             float mult = prefs.opcion("botonesGrandes", false) ? 1.35f : 1f;
-            return dp(b.r) * prefs.tamanoBotones() / 100f * b.scale * mult;
+            float r = dp(b.r) * prefs.tamanoBotones() / 100f * b.scale * mult;
+            // Tope por pantalla: aunque se pida enorme, el botón completo cabe
+            // (antes el centro se limitaba a 3%-97% y al crecer se borraba un lado).
+            if (getWidth() > 0 && getHeight() > 0) {
+                float maxByW = (getWidth() / 2f - dp(3)) / (b.rect ? 1.5f : 1f);
+                float maxByH = (getHeight() / 2f - dp(3)) / (b.rect ? 0.75f : 1f);
+                r = Math.min(r, Math.max(dp(12), Math.min(maxByW, maxByH)));
+            }
+            return r;
         }
 
         private float drawX(Btn b) {
             float fx = b.fx;
             if (prefs.opcion("unaMano", false) && !editMode) fx = 0.5f + (fx - 0.5f) * 0.72f;
-            return fx * getWidth();
+            return clampCenterX(b, fx * getWidth());
         }
         private float drawY(Btn b) {
             float fy = b.fy;
             if (prefs.opcion("unaMano", false) && !editMode && fy > 0.4f) fy = Math.min(0.96f, fy + 0.04f);
-            return fy * getHeight();
+            return clampCenterY(b, fy * getHeight());
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -1833,8 +1977,7 @@ public class EmulatorActivity extends Activity {
                 Btn b = btns[i];
                 float cx = drawX(b), cy = drawY(b), r = radius(b);
                 RectF rect = drawRect;
-                rect.set(cx - r * (b.rect ? 1.5f : 1), cy - r * 0.75f,
-                        cx + r * (b.rect ? 1.5f : 1), cy + r * 0.75f);
+                rect.set(cx - halfW(b), cy - halfH(b), cx + halfW(b), cy + halfH(b));
                 paint.setStyle(Paint.Style.FILL);
                 switch (style) {
                     case 0: // Clásico naranja
@@ -1892,14 +2035,15 @@ public class EmulatorActivity extends Activity {
                     paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(2));
                     paint.setColor(i == dragIndex ? Color.YELLOW : 0xAAFFFFFF); paint.setAlpha(255);
                     RectF er = editRect;
-                    er.set(cx - r * (b.rect ? 1.5f : 1) - dp(4), cy - r * 0.75f - dp(4),
-                            cx + r * (b.rect ? 1.5f : 1) + dp(4), cy + r * 0.75f + dp(4));
+                    er.set(Math.max(dp(1), cx - halfW(b) - dp(4)), Math.max(dp(1), cy - halfH(b) - dp(4)),
+                            Math.min(getWidth() - dp(1), cx + halfW(b) + dp(4)),
+                            Math.min(getHeight() - dp(1), cy + halfH(b) + dp(4)));
                     canvas.drawRoundRect(er, dp(10), dp(10), paint);
                 }
             }
             if (editMode) {
                 textPaint.setColor(Color.WHITE); textPaint.setAlpha(230); textPaint.setTextSize(dp(15));
-                canvas.drawText("Arrastra para mover · pellizca para tamaño", getWidth() / 2f, dp(28), textPaint);
+                canvas.drawText("Arrastra botón · pellizca botón o vacío (todos)", getWidth() / 2f, dp(28), textPaint);
             }
         }
 
@@ -1946,38 +2090,64 @@ public class EmulatorActivity extends Activity {
             if (editMode) {
                 float x = e.getX(), y = e.getY();
                 if (action == MotionEvent.ACTION_DOWN) {
-                    dragIndex = -1;
+                    dragIndex = -2; // vacío: mover todos
+                    lastGroupX = x; lastGroupY = y;
                     float best = Float.MAX_VALUE;
                     for (int i = 0; i < btns.length; i++) {
                         if (!visible(i)) continue;
-                        float dx = x - btns[i].fx * getWidth();
-                        float dy = y - btns[i].fy * getHeight();
-                        float dist = dx * dx + dy * dy;
-                        if (dist < best) { best = dist; dragIndex = i; }
+                        Btn b = btns[i];
+                        float cx = drawX(b), cy = drawY(b);
+                        float nx = (x - cx) / Math.max(1f, halfW(b) * 1.25f);
+                        float ny = (y - cy) / Math.max(1f, halfH(b) * 1.25f);
+                        float dist = nx * nx + ny * ny;
+                        if (dist <= 1f && dist < best) {
+                            best = dist; dragIndex = i;
+                            dragOffsetX = cx - x; dragOffsetY = cy - y;
+                        }
                     }
                     invalidate();
-                } else if (action == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() >= 2 && dragIndex >= 0) {
+                } else if (action == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() >= 2 && dragIndex != -1) {
                     pinchStartDist = pointerDistance(e);
-                    pinchStartScale = btns[dragIndex].scale;
-                } else if (action == MotionEvent.ACTION_MOVE && dragIndex >= 0) {
+                    if (dragIndex >= 0) pinchStartScale = btns[dragIndex].scale;
+                    else for (int i = 0; i < btns.length; i++) groupStartScales[i] = btns[i].scale;
+                } else if (action == MotionEvent.ACTION_MOVE && dragIndex != -1) {
                     if (e.getPointerCount() >= 2 && pinchStartDist > 0) {
                         float ratio = pointerDistance(e) / pinchStartDist;
-                        btns[dragIndex].scale = Math.max(0.6f, Math.min(1.8f, pinchStartScale * ratio));
+                        if (dragIndex >= 0) {
+                            btns[dragIndex].scale = Math.max(0.5f, Math.min(2.5f, pinchStartScale * ratio));
+                            clampBtn(btns[dragIndex]);
+                        } else {
+                            for (int i = 0; i < btns.length; i++) {
+                                btns[i].scale = Math.max(0.5f, Math.min(2.5f, groupStartScales[i] * ratio));
+                                clampBtn(btns[i]);
+                            }
+                        }
                     } else if (e.getPointerCount() == 1) {
-                        btns[dragIndex].fx = Math.max(0.03f, Math.min(0.97f, x / Math.max(1, getWidth())));
-                        btns[dragIndex].fy = Math.max(0.03f, Math.min(0.97f, y / Math.max(1, getHeight())));
+                        if (dragIndex >= 0) {
+                            Btn b = btns[dragIndex];
+                            b.fx = clampCenterX(b, x + dragOffsetX) / Math.max(1, getWidth());
+                            b.fy = clampCenterY(b, y + dragOffsetY) / Math.max(1, getHeight());
+                        } else {
+                            float dx = (x - lastGroupX) / Math.max(1, getWidth());
+                            float dy = (y - lastGroupY) / Math.max(1, getHeight());
+                            for (Btn b : btns) { b.fx += dx; b.fy += dy; clampBtn(b); }
+                            lastGroupX = x; lastGroupY = y;
+                        }
                     }
                     invalidate();
                 } else if (action == MotionEvent.ACTION_POINTER_UP) {
                     pinchStartDist = 0;
-                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    // Guardar al soltar también, por si sale sin terminar el modo edición
-                    if (dragIndex >= 0) {
-                        Btn b = btns[dragIndex];
-                        String key = controlKey(b);
-                        prefs.set("posx:" + key, b.fx); prefs.set("posy:" + key, b.fy);
-                        prefs.set("bscale:" + key, b.scale);
+                    // Evitar salto al quedar un dedo tras pellizcar.
+                    int remain = e.getActionIndex() == 0 ? 1 : 0;
+                    if (remain < e.getPointerCount()) {
+                        lastGroupX = e.getX(remain); lastGroupY = e.getY(remain);
+                        if (dragIndex >= 0) {
+                            dragOffsetX = drawX(btns[dragIndex]) - lastGroupX;
+                            dragOffsetY = drawY(btns[dragIndex]) - lastGroupY;
+                        }
                     }
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    saveAllPositions();
                     dragIndex = -1; pinchStartDist = 0; invalidate();
                 }
                 return true;
@@ -1990,10 +2160,10 @@ public class EmulatorActivity extends Activity {
                     for (int i = 0; i < btns.length; i++) {
                         if (!visible(i)) continue;
                         Btn b = btns[i];
-                        float cx = drawX(b), cy = drawY(b), r = radius(b);
-                        float dx = x - cx, dy = y - cy;
-                        float hitR = r * (b.rect ? 1.6f : 1.25f);
-                        if (dx * dx + dy * dy <= hitR * hitR) now[i] = true;
+                        float cx = drawX(b), cy = drawY(b);
+                        float nx = (x - cx) / Math.max(1f, halfW(b) * 1.18f);
+                        float ny = (y - cy) / Math.max(1f, halfH(b) * 1.18f);
+                        if (nx * nx + ny * ny <= 1f) now[i] = true;
                     }
                 }
             }

@@ -18,8 +18,8 @@ public class Prefs {
     public static final String[] SOLAR_ETIQUETA = {"Sensor de luz del teléfono", "0 · oscuro", "2", "4", "6", "8", "10 · sol fuerte"};
     public static final String[] BIBLIOTECA = {"Todos", "Favoritos", "Recientes", "Más jugados"};
     public static final String[] MARCOS = {"Sin relleno", "Ambiental del juego", "Consola clásica", "Neón oscuro", "Retro gris", "Degradado naranja", "Degradado azul", "Arcoíris suave"};
-    public static final String[] TAMANOS_BOTONES = {"Chico", "Mediano", "Grande"};
-    public static final int[] TAMANO_BOTONES_VALOR = {80, 100, 125};
+    public static final String[] TAMANOS_BOTONES = {"Chico", "Mediano", "Grande", "Muy grande"};
+    public static final int[] TAMANO_BOTONES_VALOR = {80, 100, 125, 150};
     public static final String[] ESCALA_PANTALLA = {"Original (con bandas)", "Estirar a pantalla completa", "Recortar y llenar"};
     public static final String[] RENDIMIENTO = {"Equilibrado", "Rendimiento", "Ahorro batería"};
     public static final String[] ORIENTACIONES = {"Horizontal", "Vertical (GBA SP)", "Automática (sensor)"};
@@ -33,12 +33,12 @@ public class Prefs {
     public int tema() { return clamp(sp.getInt("tema", 0), TEMAS.length); }
     public int estiloBoton() { return clamp(sp.getInt("estiloBoton", 0), ESTILOS_BOTON.length); }
     public int vista() { return clamp(sp.getInt("vista", 0), VISTAS.length); }
-    public int opacidad() { return Math.max(30, Math.min(100, sp.getInt("opacidad", 85))); }
-    public int tamanoBotones() { return Math.max(70, Math.min(140, sp.getInt("tamano", 100))); }
-    public int tamanoPreset() { int t=tamanoBotones(); return t<=90?0:t>=115?2:1; }
+    public int opacidad() { return Math.max(20, Math.min(100, sp.getInt("opacidad", 85))); }
+    public int tamanoBotones() { return Math.max(60, Math.min(160, sp.getInt("tamano", 100))); }
+    public int tamanoPreset() { int t=tamanoBotones(); return t<=90?0:t<=112?1:t<=137?2:3; }
     public int escalaPantalla() { return clamp(sp.getInt("escalaPantalla", 0), ESCALA_PANTALLA.length); }
     public boolean escaneoAutomatico() { return sp.getBoolean("escaneoAutomatico", true); }
-    public float escalaBoton(String id) { return Math.max(0.6f, Math.min(1.8f, sp.getFloat("bscale:" + id, 1f))); }
+    public float escalaBoton(String id) { return Math.max(0.5f, Math.min(2.5f, sp.getFloat("bscale:" + id, 1f))); }
     public boolean vibracion() { return sp.getBoolean("vibracion", true); }
     public boolean sonido() { return sp.getBoolean("sonido", true); }
     public boolean filtroSuave() { return sp.getBoolean("filtro", false); }
@@ -69,8 +69,8 @@ public class Prefs {
     public boolean favorito(String rom) { return sp.getBoolean("fav:" + rom, false); }
     public long ultimo(String rom) { return sp.getLong("last:" + rom, 0); }
     public int veces(String rom) { return sp.getInt("plays:" + rom, 0); }
-    public float posX(String id, float def) { return Math.max(0.03f, Math.min(0.97f, sp.getFloat("posx:" + id, def))); }
-    public float posY(String id, float def) { return Math.max(0.03f, Math.min(0.97f, sp.getFloat("posy:" + id, def))); }
+    public float posX(String id, float def) { return Math.max(0f, Math.min(1f, sp.getFloat("posx:" + id, def))); }
+    public float posY(String id, float def) { return Math.max(0f, Math.min(1f, sp.getFloat("posy:" + id, def))); }
     /**
      * Al renombrar una ROM, sus datos (favorito, colección, tiempo, trucos y
      * posiciones por juego) se mueven al nombre nuevo para no perderlos.
