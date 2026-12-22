@@ -14,6 +14,9 @@ import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.Settings;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
 import android.view.Gravity;
@@ -60,6 +63,8 @@ public class MainActivity extends Activity {
     private final java.util.concurrent.atomic.AtomicBoolean scanning =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private int totalRoms = 0;
+    private boolean pendingSystemScan = false;
+    private volatile String lastScanError = "";
     private String searchQuery = "";
     /** Carátulas fuera del hilo UI: decodificar PNG al desplazar causaba tirones. */
     private final java.util.concurrent.ExecutorService coverExec =
@@ -84,22 +89,129 @@ public class MainActivity extends Activity {
         autoScanSavedFolder();
     }
 
-    /** Escaneo automático al iniciar de la carpeta de ROMs elegida (si está activado). */
-    private void autoScanSavedFolder() {
-        if (autoScanDone || !prefs.escaneoAutomatico()) return;
-        String saved = prefs.texto("carpetaRoms", "");
-        if (saved.isEmpty()) return;
-        autoScanDone = true;
-        Uri tree = Uri.parse(saved);
+    /** Carpetas SAF guardadas (varias; migra la única de versiones anteriores). */
+    private java.util.List<Uri> savedFolders() {
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
+        String legacy = prefs.texto("carpetaRoms", "");
+        if (!legacy.isEmpty()) set.add(legacy);
+        for (String line : prefs.texto("carpetasRoms", "").split("\n"))
+            if (!line.trim().isEmpty()) set.add(line.trim());
+        java.util.List<Uri> out = new ArrayList<>();
+        for (String u : set) out.add(Uri.parse(u));
+        return out;
+    }
+
+    private void saveFolder(Uri tree) {
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
+        for (Uri u : savedFolders()) set.add(u.toString());
+        set.add(tree.toString());
+        prefs.set("carpetasRoms", String.join("\n", set));
+        prefs.set("carpetaRoms", tree.toString());
+    }
+
+    private boolean hasAllFilesAccess() {
+        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+        return checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Escaneo completo: carpetas guardadas y, con permiso, teléfono + SD. */
+    private void scanEverything(boolean manual) {
+        if (!scanning.compareAndSet(false, true)) {
+            if (manual) Toast.makeText(this, "Ya hay un escaneo en curso…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        lastScanError = "";
+        if (manual) Toast.makeText(this, "🔎 Escaneando ROMs del teléfono, SD y carpetas…",
+                Toast.LENGTH_LONG).show();
         new Thread(() -> {
-            if (!scanning.compareAndSet(false, true)) return;
-            int[] counts;
-            try { counts = scanFolder(tree); } finally { scanning.set(false); }
-            if (counts[0] > 0) runOnUiThread(() -> {
+            int[] counts = {0, 0};
+            try {
+                for (Uri tree : savedFolders()) {
+                    int[] c = scanFolder(tree);
+                    counts[0] += c[0]; counts[1] += c[1];
+                }
+                if (hasAllFilesAccess()) {
+                    int[] c = scanStorageRoots();
+                    counts[0] += c[0]; counts[1] += c[1];
+                    prefs.set("ultimoEscaneoSistemaNum", String.valueOf(System.currentTimeMillis()));
+                } else if (manual && savedFolders().isEmpty()) {
+                    lastScanError = "Sin acceso a todos los archivos ni carpeta elegida: "
+                            + "toca «Escanear sistema» y concede el permiso, o elige una carpeta.";
+                }
+            } finally { scanning.set(false); }
+            int[] fc = counts;
+            postUi(() -> {
                 refresh();
-                Toast.makeText(this, "🔎 Escaneo automático: " + counts[0] + " ROM(s) nuevas", Toast.LENGTH_SHORT).show();
+                String msg = "🔎 Escaneo: " + fc[0] + " ROM(s) nuevas · " + fc[1]
+                        + " ya existían/ignoradas · " + totalRoms + " en la biblioteca";
+                if (!lastScanError.isEmpty()) msg += "\n⚠ " + lastScanError;
+                if (manual || fc[0] > 0 || !lastScanError.isEmpty())
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
             });
         }).start();
+    }
+
+    /** Pide acceso a todos los archivos para analizar todo el teléfono/SD. */
+    private void requestSystemScan() {
+        if (hasAllFilesAccess()) { scanEverything(true); return; }
+        if (Build.VERSION.SDK_INT < 30) {
+            pendingSystemScan = true;
+            requestPermissions(new String[]{
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE}, 42);
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("🔎 Escanear todo el teléfono y la SD")
+                .setMessage("Para encontrar todas tus ROMs .gba/.gb/.gbc/.sgb y "
+                        + ".zip/.7z/.rar en cualquier carpeta, Android pide conceder "
+                        + "«Acceso a todos los archivos» a Orange GBA. Solo se leen "
+                        + "ROMs y carátulas con el mismo nombre; no se borra nada.\n\n"
+                        + "Si prefieres no concederlo, elige carpetas con «Agregar carpeta».")
+                .setPositiveButton("Conceder permiso", (d, w) -> {
+                    pendingSystemScan = true;
+                    try {
+                        Intent i = new Intent(
+                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                Uri.parse("package:" + getPackageName()));
+                        startActivity(i);
+                    } catch (Exception e) {
+                        try { startActivity(new Intent(
+                                Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); }
+                        catch (Exception e2) {
+                            Toast.makeText(this, "No se pudo abrir Ajustes: elige una carpeta de ROMs",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                })
+                .setNeutralButton("Elegir carpeta", (d, w) -> pickRomFolder())
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    @Override public void onRequestPermissionsResult(int req, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(req, perms, results);
+        if (req == 42 && pendingSystemScan) {
+            pendingSystemScan = false;
+            if (hasAllFilesAccess()) scanEverything(true);
+            else Toast.makeText(this, "Permiso denegado: elige una carpeta de ROMs para escanearla",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Escaneo automático al iniciar: carpetas siempre; sistema cada 6 h. */
+    private void autoScanSavedFolder() {
+        if (autoScanDone || !prefs.escaneoAutomatico()) return;
+        boolean systemDue = hasAllFilesAccess()
+                && System.currentTimeMillis() - ultimoEscaneoSistema() > 6L * 3600 * 1000;
+        if (savedFolders().isEmpty() && !systemDue) return;
+        autoScanDone = true;
+        scanEverything(false);
+    }
+
+    private long ultimoEscaneoSistema() {
+        try { return Long.parseLong(prefs.texto("ultimoEscaneoSistemaNum", "0")); }
+        catch (Exception e) { return 0; }
     }
 
     private void pickRomFolder() {
@@ -107,7 +219,14 @@ public class MainActivity extends Activity {
         startActivityForResult(pick, REQ_FOLDER);
     }
 
-    @Override protected void onResume() { super.onResume(); refresh(); }
+    @Override protected void onResume() {
+        super.onResume();
+        refresh();
+        if (pendingSystemScan && hasAllFilesAccess()) {
+            pendingSystemScan = false;
+            scanEverything(true);
+        }
+    }
 
     private int fondo() { return Prefs.TEMA_FONDO[prefs.tema()]; }
     private int acento() { return Prefs.TEMA_ACENTO[prefs.tema()]; }
@@ -213,24 +332,40 @@ public class MainActivity extends Activity {
         LinearLayout actions2 = new LinearLayout(this);
         actions2.setOrientation(LinearLayout.HORIZONTAL);
         actions2.setPadding(dp(16), 0, dp(16), dp(10));
-        String savedFolder = prefs.texto("carpetaRoms", "");
-        Button folder = chip(savedFolder.isEmpty() ? "📁 Elegir carpeta de ROMs" : "🔎 Escanear carpeta");
+        Button system = chip("🔎 Escanear sistema");
+        system.setOnClickListener(v -> requestSystemScan());
+        actions2.addView(system);
+        int nFolders = savedFolders().size();
+        Button folder = chip(nFolders == 0 ? "📁 Agregar carpeta de ROMs"
+                : "📁 Carpetas (" + nFolders + ") · escanear");
         folder.setOnClickListener(v -> {
-            if (prefs.texto("carpetaRoms", "").isEmpty()) pickRomFolder();
-            else new AlertDialog.Builder(this).setTitle("Carpeta de ROMs")
-                    .setItems(new String[]{"🔎 Escanear ahora", "📁 Cambiar carpeta"}, (d, w) -> {
-                        if (w == 1) pickRomFolder();
-                        else new Thread(() -> {
-                            if (!scanning.compareAndSet(false, true)) return;
-                            int[] counts;
-                            try { counts = scanFolder(Uri.parse(prefs.texto("carpetaRoms", ""))); }
-                            finally { scanning.set(false); }
-                            runOnUiThread(() -> { refresh(); Toast.makeText(this,
-                                    counts[0] + " ROM(s) nuevas de la carpeta", Toast.LENGTH_LONG).show(); });
-                        }).start();
+            if (savedFolders().isEmpty()) pickRomFolder();
+            else new AlertDialog.Builder(this).setTitle("ROMs: escanear")
+                    .setItems(new String[]{"🔎 Escanear teléfono, SD y carpetas",
+                            "📁 Escanear solo carpetas guardadas (" + savedFolders().size() + ")",
+                            "➕ Agregar otra carpeta",
+                            "↻ Refrescar biblioteca"}, (d, w) -> {
+                        if (w == 0) requestSystemScan();
+                        else if (w == 1) scanEverything(true);
+                        else if (w == 2) pickRomFolder();
+                        else { refresh(); Toast.makeText(this,
+                                totalRoms + " juego(s) en la biblioteca", Toast.LENGTH_SHORT).show(); }
                     }).show();
         });
-        actions2.addView(folder);
+        LinearLayout.LayoutParams lpFolder = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpFolder.leftMargin = dp(8);
+        actions2.addView(folder, lpFolder);
+        Button refreshBtn = chip("↻ Refrescar");
+        refreshBtn.setOnClickListener(v -> {
+            refresh();
+            Toast.makeText(this, totalRoms + " juego(s) en la biblioteca",
+                    Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams lpRefresh = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpRefresh.leftMargin = dp(8);
+        actions2.addView(refreshBtn, lpRefresh);
         String colSel = prefs.texto("coleccionSel", "");
         Button col = chip("🗂 " + (colSel.isEmpty() ? "Colecciones" : colSel));
         col.setOnClickListener(v -> chooseCollection());
@@ -411,7 +546,7 @@ public class MainActivity extends Activity {
         }
         if (empty != null) {
             if (totalRoms == 0) {
-                empty.setText("Sin juegos todavía.\nToca «Agregar ROMs» y elige archivos .gba, .gb, .gbc o .zip/.7z/.rar con ROMs, o elige tu carpeta de ROMs.\n\nOrange GBA no incluye juegos: usa copias de tus propios cartuchos.");
+                empty.setText("Sin juegos todavía.\nToca «Agregar ROMs» y elige archivos .gba, .gb, .gbc o .zip/.7z/.rar con ROMs, o toca «Escanear sistema» / elige tu carpeta de ROMs.\n\nOrange GBA no incluye juegos: usa copias de tus propios cartuchos.");
             } else if (roms.isEmpty()) {
                 String col = prefs.texto("coleccionSel", "");
                 empty.setText("Sin juegos en esta vista (" + totalRoms + " en la biblioteca).\n"
@@ -989,21 +1124,28 @@ public class MainActivity extends Activity {
             }).start();
         } else if (req == REQ_FOLDER && data.getData() != null) {
             Uri tree = data.getData();
+            boolean persisted = false;
             try {
                 getContentResolver().takePersistableUriPermission(tree,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                persisted = true;
             } catch (Exception ignored) {}
-            prefs.set("carpetaRoms", tree.toString());
+            saveFolder(tree);
+            if (!persisted) Toast.makeText(this,
+                    "⚠ Android no guardó el permiso permanente de esa carpeta; "
+                            + "se escanea ahora, pero puede pedirla otra vez",
+                    Toast.LENGTH_LONG).show();
             Toast.makeText(this, "Buscando ROMs en la carpeta…", Toast.LENGTH_SHORT).show();
+            if (!scanning.compareAndSet(false, true)) return;
             new Thread(() -> {
-                if (!scanning.compareAndSet(false, true)) return;
                 int[] counts;
                 try { counts = scanFolder(tree); } finally { scanning.set(false); }
-                runOnUiThread(() -> {
-                    refresh();
-                    Toast.makeText(this, counts[0] + " ROM(s) importadas · carpeta guardada para escaneo automático" +
-                            (counts[1] > 0 ? " · " + counts[1] + " ya existían/ignoradas" : ""),
-                            Toast.LENGTH_LONG).show();
+                postUi(() -> {
+                    refresh(); buildUi();
+                    String msg = counts[0] + " ROM(s) importadas de la carpeta · "
+                            + counts[1] + " ya existían/ignoradas · " + totalRoms + " en total";
+                    if (!lastScanError.isEmpty()) msg += "\n⚠ " + lastScanError;
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                 });
             }).start();
         } else if (req == REQ_BACKUP_OUT && data.getData() != null) {
@@ -1090,14 +1232,44 @@ public class MainActivity extends Activity {
 
     private final java.util.Map<String, Uri> pendingCovers = new java.util.HashMap<>();
 
+    /** Destino único: mismo nombre y tamaño = ya existe (null); otro tamaño = copia (2). */
+    private File uniqueDst(String name, long size) {
+        String clean = new File(name).getName();
+        File dst = new File(romDir, clean);
+        if (!dst.exists()) return dst;
+        if (size > 0 && dst.length() == size) return null;
+        int dot = clean.lastIndexOf('.');
+        String base = dot > 0 ? clean.substring(0, dot) : clean;
+        String ext = dot > 0 ? clean.substring(dot) : "";
+        for (int i = 2; i < 100; i++) {
+            File alt = new File(romDir, base + " (" + i + ")" + ext);
+            if (!alt.exists()) return alt;
+            if (size > 0 && alt.length() == size) return null;
+        }
+        return null;
+    }
+
     private int[] scanFolder(Uri tree) {
         int[] counts = {0, 0};
         pendingCovers.clear();
+        boolean granted = false;
+        for (android.content.UriPermission perm
+                : getContentResolver().getPersistedUriPermissions())
+            if (perm.getUri().equals(tree) && perm.isReadPermission()) granted = true;
+        if (!granted) lastScanError = "Permiso perdido de una carpeta guardada: "
+                + "vuelve a agregarla con «Agregar carpeta de ROMs».";
         try {
             String rootId = DocumentsContract.getTreeDocumentId(tree);
             scanFolderRec(tree, rootId, counts, 0);
-        } catch (Exception ignored) {}
-        // Portada automática: imagen con el mismo nombre que la ROM (ej. Pokemon.png)
+        } catch (Exception e) {
+            lastScanError = "No se pudo leer una carpeta guardada (" + e.getClass().getSimpleName()
+                    + "): vuelve a agregarla.";
+        }
+        applyPendingCovers();
+        return counts;
+    }
+
+    private void applyPendingCovers() {
         File[] files = romDir.listFiles();
         if (files != null) for (File rom : files) {
             Uri img = pendingCovers.get(displayName(rom).toLowerCase(java.util.Locale.ROOT));
@@ -1107,20 +1279,24 @@ public class MainActivity extends Activity {
             }
         }
         pendingCovers.clear();
-        return counts;
     }
 
     private void scanFolderRec(Uri tree, String docId, int[] counts, int depth) {
-        if (depth > 6 || counts[0] > 500) return;
+        if (depth > 10 || counts[0] + counts[1] > 3000) return;
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
         try (Cursor c = getContentResolver().query(children, new String[]{
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
-            if (c == null) return;
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
+            if (c == null) {
+                lastScanError = "Una carpeta no devolvió archivos (permiso o SD retirada).";
+                return;
+            }
             while (c.moveToNext()) {
-                if (counts[0] > 500) return;
+                if (counts[0] + counts[1] > 3000) return;
                 String id = c.getString(0), name = c.getString(1), mime = c.getString(2);
+                long size = c.isNull(3) ? -1 : c.getLong(3);
                 if (name == null) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                     scanFolderRec(tree, id, counts, depth + 1);
@@ -1135,14 +1311,108 @@ public class MainActivity extends Activity {
                 if (low.endsWith(".zip") || low.endsWith(".7z") || low.endsWith(".rar")) {
                     int n = extractArchiveRoms(doc, low, false);
                     if (n > 0) counts[0] += n; else counts[1]++;
-                } else if (low.endsWith(".gba") || low.endsWith(".gb") ||
-                        low.endsWith(".gbc") || low.endsWith(".sgb")) {
-                    File dst = new File(romDir, new File(name).getName());
-                    if (dst.exists()) counts[1]++;
+                } else if (isRomName(low)) {
+                    File dst = uniqueDst(name, size);
+                    if (dst == null) counts[1]++;
                     else if (copyUri(doc, dst)) counts[0]++; else counts[1]++;
                 }
             }
+        } catch (Exception e) {
+            lastScanError = "Error leyendo una carpeta (" + e.getClass().getSimpleName() + ").";
+        }
+    }
+
+    /**
+     * Escaneo del sistema: memoria interna y SD completas (con «Acceso a
+     * todos los archivos»). Encuentra ROMs en cualquier carpeta, no solo la
+     * última agregada; importa copias a la biblioteca sin tocar originales.
+     */
+    private int[] scanStorageRoots() {
+        int[] counts = {0, 0};
+        pendingCovers.clear();
+        java.util.LinkedHashSet<String> roots = new java.util.LinkedHashSet<>();
+        try {
+            File ext = Environment.getExternalStorageDirectory();
+            if (ext != null) roots.add(ext.getCanonicalPath());
         } catch (Exception ignored) {}
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                android.os.storage.StorageManager sm = (android.os.storage.StorageManager)
+                        getSystemService(STORAGE_SERVICE);
+                if (sm != null) for (android.os.storage.StorageVolume vol
+                        : sm.getStorageVolumes()) {
+                    File dir = vol.getDirectory();
+                    if (dir != null) roots.add(dir.getCanonicalPath());
+                }
+            } catch (Exception ignored) {}
+        }
+        try {
+            for (File f : getExternalFilesDirs(null)) {
+                if (f == null) continue;
+                String path = f.getCanonicalPath();
+                int idx = path.indexOf("/Android/data/");
+                if (idx > 0) roots.add(path.substring(0, idx));
+            }
+        } catch (Exception ignored) {}
+        if (roots.isEmpty()) {
+            lastScanError = "No se encontró memoria interna ni SD para escanear.";
+            return counts;
+        }
+        int[] examined = {0};
+        int[] unreadable = {0};
+        for (String root : roots) scanDirRec(new File(root), counts, 0, examined, unreadable);
+        applyPendingCovers();
+        if (unreadable[0] > 0 && lastScanError.isEmpty())
+            lastScanError = unreadable[0] + " carpeta(s) no se pudieron leer "
+                    + "(protegidas por Android); el resto sí se escaneó.";
+        return counts;
+    }
+
+    private void scanDirRec(File dir, int[] counts, int depth, int[] examined, int[] unreadable) {
+        if (depth > 9 || examined[0] > 80000 || counts[0] > 3000) return;
+        File[] files;
+        try { files = dir.listFiles(); } catch (Exception e) { files = null; }
+        if (files == null) { unreadable[0]++; return; }
+        for (File f : files) {
+            if (examined[0]++ > 80000 || counts[0] > 3000) return;
+            String name = f.getName();
+            if (f.isDirectory()) {
+                String low = name.toLowerCase(java.util.Locale.ROOT);
+                String path = f.getAbsolutePath().replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+                if (low.equals(".trash") || low.equals("system volume information")
+                        || low.equals("node_modules") || low.equals(".git")
+                        || path.endsWith("/android/data") || path.endsWith("/android/obb")
+                        || path.contains("/android/data/") || path.contains("/android/obb/"))
+                    continue;
+                scanDirRec(f, counts, depth + 1, examined, unreadable);
+                continue;
+            }
+            String low = name.toLowerCase(java.util.Locale.ROOT);
+            if (low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg")
+                    || low.endsWith(".webp")) {
+                pendingCovers.put(name.substring(0, name.lastIndexOf('.'))
+                        .toLowerCase(java.util.Locale.ROOT), Uri.fromFile(f));
+                continue;
+            }
+            if (low.endsWith(".zip") || low.endsWith(".7z") || low.endsWith(".rar")) {
+                // Solo archivos que parezcan contener juegos por tamaño razonable;
+                // extractArchiveRoms ignora los que no traen ROMs.
+                if (f.length() > 256L * 1024 * 1024) { counts[1]++; continue; }
+                int n = extractArchiveRoms(Uri.fromFile(f), low, false);
+                if (n > 0) counts[0] += n; else counts[1]++;
+            } else if (isRomName(low)) {
+                if (f.length() == 0 || f.length() > 64L * 1024 * 1024) { counts[1]++; continue; }
+                File dst = uniqueDst(name, f.length());
+                if (dst == null) counts[1]++;
+                else {
+                    boolean ok;
+                    try (InputStream in = new FileInputStream(f)) {
+                        ok = writeStreamAtomic(in, dst, 64L * 1024 * 1024);
+                    } catch (Exception e) { ok = false; }
+                    if (ok) counts[0]++; else counts[1]++;
+                }
+            }
+        }
     }
 
     private boolean isRomName(String low) {
@@ -1452,9 +1722,12 @@ public class MainActivity extends Activity {
                 i -> { prefs.set("orden", i); buildUi(); });
         addToggle(box, "🔎 Escaneo automático de carpeta al iniciar", prefs.escaneoAutomatico(),
                 v -> prefs.set("escaneoAutomatico", v));
-        addSettingButton(box, prefs.texto("carpetaRoms", "").isEmpty() ?
-                "📁 Elegir carpeta de ROMs" : "📁 Cambiar carpeta de ROMs (guardada)",
-                v -> pickRomFolder());
+        addSettingButton(box, "🔎 Escanear teléfono y SD (todas las ROMs)",
+                v -> requestSystemScan());
+        addSettingButton(box, "📁 Agregar carpeta de ROMs (guardadas: "
+                + savedFolders().size() + ")", v -> pickRomFolder());
+        addSettingButton(box, "↻ Escanear carpetas guardadas y refrescar",
+                v -> scanEverything(true));
 
         addSection(box, "🕹 Controles");
         addChoiceSetting(box, "🕹 Estilo de botones", Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
@@ -1525,7 +1798,7 @@ public class MainActivity extends Activity {
         });
 
         TextView about = new TextView(this);
-        about.setText("\nOrange GBA 1.17 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+        about.setText("\nOrange GBA 1.18 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
                 "Interfaz y puente propios. Sin juegos incluidos.");

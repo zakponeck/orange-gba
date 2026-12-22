@@ -296,6 +296,22 @@ modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
 - **RetroAchievements**: consulta de perfil con usuario/clave API. Límites honestos en la propia pantalla: link 3-4, Printer/e-Reader/Lua, RTC manual y desbloqueo RA en juego no están en el núcleo libretro usado.
 
 
+## Novedades 1.18 (corrección rotación y escaneo)
+
+- Al girar el teléfono (orientación automática/sensor) la pantalla del juego
+  se recalcula con el tamaño real nuevo: ya no queda diminuta en una esquina
+  con el marco vacío. Carcasa SP/clásica y controles siguen la orientación
+  real; en horizontal los botones viven en los paneles laterales sin
+  encimarse con ↶/☰ ni con el marco (posiciones horizontales viejas se
+  restablecen una vez).
+- **Escanear sistema**: con «Acceso a todos los archivos» busca ROMs
+  `.gba/.gb/.gbc/.sgb` y `.zip/.7z/.rar` en toda la memoria interna y la SD,
+  en cualquier carpeta, con carátulas del mismo nombre. Sin ese permiso se
+  pueden guardar **varias carpetas** y escanearlas todas; errores de permiso
+  o carpeta ilegible se muestran, no se silencian. Botón ↻ Refrescar visible.
+  Duplicados por nombre+tamaño se saltan; mismo nombre con otro tamaño se
+  importa como copia (2). Originales no se tocan.
+
 ## Novedades 1.17 (tercera ronda)
 
 - **Netplay con código de sala** para dos teléfonos (Multijugador → 🌐 o Tercera ronda desde un juego): código `OGB-…` con la IP del anfitrión y puerto UDP fijo 47622. En internet requiere reenviar TCP 47620 + UDP 47622 o usar VPN/Tailscale; sin servidor central no hay matchmaking público.

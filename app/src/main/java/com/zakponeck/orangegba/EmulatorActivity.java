@@ -94,6 +94,9 @@ public class EmulatorActivity extends Activity {
     private final java.util.List<Bitmap> recordFrames = new java.util.ArrayList<>();
     private long lastRecordMs = 0;
     private TextView fpsView;
+    private LinearLayout topBar;
+    private int lastLayoutW = 0, lastLayoutH = 0;
+    private boolean lastVertical = true, relayouting = false;
     private long fpsWindowStart = System.nanoTime(), fpsFrames = 0;
     private double frametimeMs = 16.7;
     private final java.io.ByteArrayOutputStream recordGamePcm = new java.io.ByteArrayOutputStream();
@@ -122,7 +125,7 @@ public class EmulatorActivity extends Activity {
             private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
             @Override protected void onDraw(Canvas canvas) {
                 drawFill(canvas, fillPaint, getWidth(), getHeight());
-                if (isVertical()) drawSpShell(canvas, fillPaint, getWidth(), getHeight());
+                if (getHeight() >= getWidth()) drawSpShell(canvas, fillPaint, getWidth(), getHeight());
                 else drawHorizontalShell(canvas, fillPaint, getWidth(), getHeight());
             }
         };
@@ -182,6 +185,7 @@ public class EmulatorActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         LinearLayout top = new LinearLayout(this);
+        topBar = top;
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.END);
         top.setPadding(dp(8), dp(8), dp(8), 0);
@@ -205,6 +209,13 @@ public class EmulatorActivity extends Activity {
         flp.gravity = Gravity.TOP | Gravity.LEFT; flp.leftMargin = dp(8); flp.topMargin = dp(8);
         root.addView(fpsView, flp);
         rootView = root;
+        // Al girar (sensor/giroscopio) Android cambia el tamaño sin recrear la
+        // actividad: recalcular con el tamaño REAL nuevo en cada layout, no
+        // con el anterior (eso dejaba el juego diminuto en una esquina).
+        root.addOnLayoutChangeListener((v, vl, vt, vr, vb, ol, ot, orr, ob) -> {
+            int w = vr - vl, h = vb - vt;
+            if (w > 0 && h > 0 && (w != lastLayoutW || h != lastLayoutH)) relayoutScreen(w, h);
+        });
         setContentView(root);
         root.post(this::relayoutScreen);
         hideSystemUi();
@@ -214,6 +225,11 @@ public class EmulatorActivity extends Activity {
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
     private boolean isVertical() {
+        // La carcasa sigue el tamaño real de la ventana: durante el giro la
+        // configuración cambia antes que el layout y mezclar ambas dejaba la
+        // pantalla del juego desplazada fuera de su marco.
+        if (rootView != null && rootView.getWidth() > 0 && rootView.getHeight() > 0)
+            return rootView.getHeight() >= rootView.getWidth();
         return prefs.orientacion() == 1
                 || (prefs.orientacion() == 2
                 && getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT);
@@ -230,27 +246,49 @@ public class EmulatorActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         hideSystemUi();
-        if (rootView != null) rootView.post(this::relayoutScreen);
+        if (rootView != null) {
+            rootView.requestLayout();
+            rootView.post(this::relayoutScreen);
+            // Respaldo por si el layout nuevo tarda un frame más en llegar.
+            rootView.postDelayed(this::relayoutScreen, 150);
+            rootView.postDelayed(this::relayoutScreen, 400);
+        }
     }
 
     /** Reacomoda pantalla/carcasa/controles al tamaño actual sin tocar el núcleo. */
     private void relayoutScreen() {
-        if (screen == null || rootView == null) return;
-        int w = rootView.getWidth(), h = rootView.getHeight();
-        if (w <= 0 || h <= 0) {
-            w = getResources().getDisplayMetrics().widthPixels;
-            h = getResources().getDisplayMetrics().heightPixels;
+        if (rootView == null) return;
+        relayoutScreen(rootView.getWidth(), rootView.getHeight());
+    }
+
+    private void relayoutScreen(int w, int h) {
+        if (screen == null || rootView == null || relayouting) return;
+        if (w <= 0 || h <= 0) return; // aún sin layout: el listener avisará
+        relayouting = true;
+        try {
+            boolean vertical = h >= w;
+            boolean sizeChanged = w != lastLayoutW || h != lastLayoutH;
+            boolean orientationChanged = vertical != lastVertical;
+            lastLayoutW = w; lastLayoutH = h; lastVertical = vertical;
+            RectF game = gameRect(w, h);
+            FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
+                    Math.max(1, Math.round(game.width())), Math.max(1, Math.round(game.height())));
+            slp.leftMargin = Math.max(0, Math.round(game.left));
+            slp.topMargin = Math.max(0, Math.round(game.top));
+            slp.gravity = Gravity.TOP | Gravity.LEFT;
+            screen.setLayoutParams(slp);
+            screen.requestLayout();
+            screen.invalidate();
+            if (fillBackground != null) fillBackground.invalidate();
+            if (filterOverlay != null) filterOverlay.invalidate();
+            if (controls != null) {
+                if (sizeChanged || orientationChanged) controls.loadPositions();
+                controls.invalidate();
+            }
+            if (topBar != null) topBar.bringToFront();
+        } finally {
+            relayouting = false;
         }
-        RectF game = gameRect(w, h);
-        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
-                Math.max(1, Math.round(game.width())), Math.max(1, Math.round(game.height())));
-        slp.leftMargin = Math.round(game.left);
-        slp.topMargin = Math.round(game.top);
-        slp.gravity = Gravity.TOP | Gravity.LEFT;
-        screen.setLayoutParams(slp);
-        if (fillBackground != null) fillBackground.invalidate();
-        if (filterOverlay != null) filterOverlay.invalidate();
-        if (controls != null) { controls.loadPositions(); controls.invalidate(); }
     }
 
     private Button smallButton(String text, String descripcion) {
@@ -449,6 +487,7 @@ public class EmulatorActivity extends Activity {
             if (w > 0 && h > 0) {
                 if (w != frameW || h != frameH) {
                     frameW = w; frameH = h;
+                    runOnUiThread(() -> { lastLayoutW = 0; relayoutScreen(); });
                     bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
                 }
                 frameBuffer.rewind();
@@ -591,11 +630,11 @@ public class EmulatorActivity extends Activity {
         paint.setStyle(Paint.Style.FILL);
         // Tapa superior alrededor de la pantalla
         paint.setColor(0xE61B1B20);
-        canvas.drawRoundRect(dp(10), dp(38), w - dp(10), game.bottom + dp(22), dp(24), dp(24), paint);
+        canvas.drawRoundRect(dp(10), dp(52), w - dp(10), game.bottom + dp(22), dp(24), dp(24), paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(Math.max(2, dp(2)));
         paint.setColor(0xCCFF7A00);
-        canvas.drawRoundRect(dp(10), dp(38), w - dp(10), game.bottom + dp(22), dp(24), dp(24), paint);
+        canvas.drawRoundRect(dp(10), dp(52), w - dp(10), game.bottom + dp(22), dp(24), dp(24), paint);
         // Bisagra
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(0xFF2C2C34);
@@ -754,12 +793,14 @@ public class EmulatorActivity extends Activity {
     }
 
     private RectF gameRect(int w, int h) {
-        if (isVertical()) {
+        if (h >= w) {
+            // Bajo los botones ↶/☰ (48dp + margen): el marco ya no queda tapado.
+            float top = dp(68);
             float maxW = w - dp(36);
-            float maxH = Math.max(dp(120), h * 0.42f - dp(54));
+            float maxH = Math.max(dp(120), h * 0.42f - top);
             float scale = integerScale(Math.min(maxW / Math.max(1, frameW), maxH / Math.max(1, frameH)));
             float gameW = frameW * scale, gameH = frameH * scale;
-            return new RectF((w - gameW) / 2f, dp(54), (w + gameW) / 2f, dp(54) + gameH);
+            return new RectF((w - gameW) / 2f, top, (w + gameW) / 2f, top + gameH);
         }
         if (prefs.carcasaHorizontal() < Prefs.CARCASAS_HORIZONTAL.length - 1) return horizontalGameRect(w, h);
         if (prefs.escalaPantalla() != 0 || frameW <= 0 || frameH <= 0) return new RectF(0, 0, w, h);
@@ -1645,6 +1686,19 @@ public class EmulatorActivity extends Activity {
 
         ControlsView(Context c) {
             super(c);
+            // v1.18: las posiciones horizontales guardadas de versiones
+            // anteriores encimaban R con el menú y L+R/A+B con el marco;
+            // se restablecen una vez (vertical y tamaños se conservan).
+            if (prefs.texto("layoutControles", "").isEmpty()) {
+                prefs.set("layoutControles", "2");
+                android.content.SharedPreferences sp =
+                        c.getSharedPreferences("orange", Context.MODE_PRIVATE);
+                android.content.SharedPreferences.Editor e = sp.edit();
+                for (String k : sp.getAll().keySet())
+                    if ((k.startsWith("posx:") || k.startsWith("posy:")) && !k.endsWith(":v"))
+                        e.remove(k);
+                e.apply();
+            }
             textPaint.setColor(Color.WHITE);
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -1664,10 +1718,16 @@ public class EmulatorActivity extends Activity {
         }
 
         void loadPositions() {
+            // Horizontal: todo dentro de los paneles laterales de la carcasa,
+            // sin encimarse con ↶/☰ arriba a la derecha ni con el marco.
+            float w = getWidth() > 0 ? getWidth()
+                    : getResources().getDisplayMetrics().widthPixels;
+            float side = Math.max(0.14f, Math.min(0.30f, horizontalSideWidth((int) w) / w));
+            float lc = side / 2f, rc = 1f - side / 2f, off = side * 0.30f;
             float[][] horiz = {
-                    {0.16f,0.66f},{0.16f,0.84f},{0.07f,0.75f},{0.25f,0.75f},
-                    {0.78f,0.82f},{0.91f,0.72f},{0.10f,0.08f},{0.90f,0.08f},
-                    {0.40f,0.95f},{0.60f,0.95f},{0.84f,0.94f},{0.50f,0.08f}};
+                    {lc,0.60f},{lc,0.82f},{lc-off,0.71f},{lc+off,0.71f},
+                    {rc-off*0.8f,0.80f},{rc+off*0.6f,0.62f},{lc,0.24f},{rc,0.24f},
+                    {lc,0.94f},{rc,0.94f},{rc,0.42f},{lc,0.42f}};
             for (int i = 0; i < btns.length; i++) { btns[i].fx = horiz[i][0]; btns[i].fy = horiz[i][1]; btns[i].scale = 1f; }
             if (isVertical()) applyVerticalDefaults();
             for (Btn b : btns) {
