@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zakponeck.orangegba"
-    android:versionCode="27"
-    android:versionName="1.26">
+    android:versionCode="28"
+    android:versionName="1.27">
 
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Escaneo de ROMs en todo el teléfono/SD (solo lectura de ROMs/carátulas) -->
@@ -54,7 +54,8 @@
             android:name=".MainActivity"
             android:exported="true"
             android:screenOrientation="fullSensor"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden">
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -75,7 +76,8 @@
             android:name=".ExtrasActivity"
             android:exported="false"
             android:screenOrientation="fullSensor"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden" />
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode" />
         <provider
             android:name=".SimpleFileProvider"
             android:authorities="com.zakponeck.orangegba.fileprovider"

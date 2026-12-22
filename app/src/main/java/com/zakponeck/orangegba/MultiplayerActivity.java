@@ -78,6 +78,8 @@ public class MultiplayerActivity extends Activity {
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF120A04);
+        // Notch/barras al girar: controles dentro del área segura.
+        Compat.applyInsets(root, 0, 0, 0, 0);
         if (count <= 2) {
             LinearLayout halves = new LinearLayout(this);
             halves.setOrientation(LinearLayout.HORIZONTAL);
@@ -108,7 +110,7 @@ public class MultiplayerActivity extends Activity {
         menu.setBackground(circle(0xCC3A2410));
         menu.setContentDescription("Menú multijugador");
         menu.setOnClickListener(v -> showMenu());
-        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(52), dp(52), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         mlp.topMargin = dp(4);
         root.addView(menu, mlp);
         setContentView(root);
@@ -160,11 +162,12 @@ public class MultiplayerActivity extends Activity {
 
         TextView label = new TextView(this);
         label.setText("Jugador " + (player + 1) + " · " + new File(romPath).getName());
-        label.setSingleLine(true);
+        label.setMaxLines(2);
+        label.setLineSpacing(0, 1.05f);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        label.setMaxWidth(dp(220));
+        label.setMaxWidth(dp(260));
         label.setTextColor(Color.WHITE);
-        label.setTextSize(12);
+        label.setTextSize(13);
         label.setPadding(dp(10), dp(4), dp(10), dp(4));
         label.setBackgroundColor(0x88000000);
         frame.addView(label, new FrameLayout.LayoutParams(
@@ -241,9 +244,9 @@ public class MultiplayerActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setContentDescription("Jugador " + (player + 1) + " botón " + text);
-        b.setMinHeight(dp(48));
+        b.setMinHeight(dp(48)); b.setMinWidth(dp(76));
         b.setTextColor(Color.WHITE);
-        b.setTextSize(10);
+        b.setTextSize(11);
         b.setAllCaps(false);
         GradientDrawable g = new GradientDrawable();
         g.setColor(0x663A2410); g.setCornerRadius(dp(14));

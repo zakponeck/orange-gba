@@ -24,7 +24,11 @@ final class Compat {
                 android.graphics.Insets bars = insets.getInsets(
                         android.view.WindowInsets.Type.systemBars()
                                 | android.view.WindowInsets.Type.displayCutout());
-                l = bars.left; t = bars.top; r = bars.right; b = bars.bottom;
+                // Teclado abierto: la búsqueda/última fila no queda tapada.
+                android.graphics.Insets ime = insets.getInsets(
+                        android.view.WindowInsets.Type.ime());
+                l = bars.left; t = bars.top; r = bars.right;
+                b = Math.max(bars.bottom, ime.bottom);
             } else {
                 // Android 7-10: campos clásicos, sin WindowInsets.Type (API 30).
                 l = insets.getSystemWindowInsetLeft();

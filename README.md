@@ -23,6 +23,25 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.27 (pulido)
+
+- **Búsqueda en vivo** en la biblioteca (300 ms tras dejar de escribir, sin
+  perder foco ni teclado) y teclado que ya no tapa la última fila
+  (insets de teclado + `adjustResize`).
+- **Ajustes con tema propio Orange**: fondo y acento del tema elegido en
+  Ajustes, listas de opciones, turbo, búsqueda y compatibilidad; nada de
+  aspecto de Ajustes de Android. Opciones de 52 dp con texto completo en
+  2 líneas y marca en la elegida. Créditos en Ajustes: Brandon Alberto
+  Mendoza Morales (zakponeck), vargvikernes05@gmail.com y núcleo mGBA de
+  Jeffrey Pfau (endrift) acreditado, MPL-2.0. Sin juegos ni BIOS.
+- **Multijugador**: etiquetas de jugador/red en 2 líneas, botones
+  SELECT/START más anchos y legibles, menú de 52 dp y área segura
+  (notch/barras) también en pantalla dividida.
+- **Fluidez/batería**: rumble revisado cada 4 frames, celdas de biblioteca
+  sin reasignar tamaño al desplazar, temporizador de Tercera ronda cada
+  segundo y pausado en segundo plano; girar en Tercera ronda ya no borra
+  lo escrito. Android 7+ sin `java.time`, APK universal.
+
 ## Novedades 1.26 (cuarta ronda)
 
 - **Link 3-4 jugadores GBA** en el mismo teléfono (cuadrícula 2x2, guardados

@@ -683,7 +683,9 @@ public class EmulatorActivity extends Activity {
                     runOnUiThread(() -> { fpsView.setVisibility(View.VISIBLE); fpsView.setText(label); });
                 }
             }
-            pollRumble();
+            // Rumble: revisar cada 4 frames basta (mínimo 120 ms entre
+            // vibraciones); menos JNI/prefs por frame = menos batería.
+            if ((frameCounter & 3) == 0) pollRumble();
             next += (long) (frameNs / Math.min(1f, speed()));
             long sleep = next - System.nanoTime();
             if (sleep > 0) {

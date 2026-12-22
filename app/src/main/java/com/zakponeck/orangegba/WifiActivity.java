@@ -655,12 +655,13 @@ Compat.applyInsets(root, dp(20), dp(20), dp(20), dp(20));
         root.addView(otherScreen, olp);
 
         netLabel = new TextView(this);
-        netLabel.setTextColor(Color.WHITE); netLabel.setTextSize(12);
+        netLabel.setTextColor(Color.WHITE); netLabel.setTextSize(13);
         netLabel.setPadding(dp(10), dp(4), dp(10), dp(4));
         netLabel.setBackgroundColor(0x88000000);
-        netLabel.setSingleLine(true);
+        netLabel.setMaxLines(2);
+        netLabel.setLineSpacing(0, 1.05f);
         netLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        netLabel.setMaxWidth(dp(340));
+        netLabel.setMaxWidth(dp(380));
         netLabel.setText("Jugador " + (localPlayer + 1) + " · " + ownRom.getName()
                 + "  vs  " + remoteName);
         root.addView(netLabel, new FrameLayout.LayoutParams(
@@ -672,7 +673,7 @@ Compat.applyInsets(root, dp(20), dp(20), dp(20), dp(20));
         menu.setBackground(circle(0xCC3A2410));
         menu.setContentDescription(bluetooth ? "Menú multijugador Bluetooth" : "Menú multijugador WiFi");
         menu.setOnClickListener(v -> showMenu());
-        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(48), dp(48),
+        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(52), dp(52),
                 Gravity.TOP | Gravity.END);
         mlp.topMargin = dp(4); mlp.rightMargin = dp(4);
         root.addView(menu, mlp);
@@ -728,8 +729,8 @@ Compat.applyInsets(root, dp(20), dp(20), dp(20), dp(20));
 
     private Button smallButton(String text, int key) {
         Button b = new Button(this);
-        b.setText(text); b.setContentDescription("Botón " + text); b.setMinHeight(dp(48));
-        b.setTextColor(Color.WHITE); b.setTextSize(10);
+        b.setText(text); b.setContentDescription("Botón " + text); b.setMinHeight(dp(48)); b.setMinWidth(dp(76));
+        b.setTextColor(Color.WHITE); b.setTextSize(11);
         b.setAllCaps(false);
         GradientDrawable g = new GradientDrawable();
         g.setColor(0x663A2410); g.setCornerRadius(dp(14));

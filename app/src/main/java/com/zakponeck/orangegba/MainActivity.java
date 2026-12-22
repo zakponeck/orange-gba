@@ -79,6 +79,10 @@ public class MainActivity extends Activity {
     /** Caché de carátulas dimensionada a la RAM real (gama baja incluida). */
     private android.util.LruCache<String, Bitmap> coverCache;
     private android.widget.EditText searchInput;
+    /** Búsqueda en vivo con pausa: no refiltra en cada tecla ni pierde foco. */
+    private final android.os.Handler searchHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable searchPending;
     /** Datos de tarjeta ya calculados: evita 10 exists() y prefs por celda al desplazar. */
     private final java.util.Map<String, String> gameInfoCache = new java.util.HashMap<>();
     private final java.util.Map<String, Boolean> favoriteCache = new java.util.HashMap<>();
@@ -513,6 +517,20 @@ public class MainActivity extends Activity {
             buildUi();
         };
         input.setOnEditorActionListener((v, actionId, event) -> { apply.run(); return true; });
+        // En vivo (300 ms tras dejar de escribir): solo refiltra la lista,
+        // sin reconstruir la pantalla, así no se pierde foco ni teclado.
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence t, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence t, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable t) {
+                if (searchPending != null) searchHandler.removeCallbacks(searchPending);
+                searchPending = () -> {
+                    String q = input.getText().toString().trim();
+                    if (!q.equals(searchQuery)) { searchQuery = q; refresh(); }
+                };
+                searchHandler.postDelayed(searchPending, 300);
+            }
+        });
         row.addView(input, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Button go = chip(searchQuery.isEmpty() ? "🔎 Buscar" : "✕ Limpiar");
@@ -828,22 +846,25 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         input.setSingleLine(true);
         input.setPadding(dp(20), dp(12), dp(20), dp(12));
         input.setMinHeight(dp(52));
+        input.setTextColor(Color.WHITE); input.setHintTextColor(0xFFAAAAAA);
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        new AlertDialog.Builder(this).setTitle("🔎 Buscar en la biblioteca").setView(input)
+        styleOrangeDialog(new AlertDialog.Builder(this)
+                .setTitle("🔎 Buscar en la biblioteca").setView(input)
                 .setPositiveButton("Buscar", (d, w) -> {
                     searchQuery = input.getText().toString().trim();
                     buildUi();
                 })
-                .setNegativeButton("Cancelar", null).show();
+                .setNegativeButton("Cancelar", null).create()).show();
     }
 
     /** Versión real instalada (nunca queda vieja en los créditos). */
     private String appVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (Exception e) { return "1.25"; }
+        catch (Exception e) { return "1.27"; }
     }
 
     @Override protected void onDestroy() {
+        if (searchPending != null) searchHandler.removeCallbacks(searchPending);
         if (coverExec != null) coverExec.shutdownNow();
         if (coverCache != null) coverCache.evictAll();
         super.onDestroy();
@@ -1154,11 +1175,13 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 holder.label.setTextColor(Color.WHITE);
                 holder.label.setTypeface(null, android.graphics.Typeface.BOLD);
                 holder.label.setMaxLines(isList ? 2 : 3);
+                holder.label.setLineSpacing(0, 1.05f);
                 holder.label.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 texts.addView(holder.label);
                 holder.info = new TextView(MainActivity.this);
                 holder.info.setTextColor(0xFFCCCCCC);
-                holder.info.setTextSize(isList ? 14 : 12);
+                holder.info.setTextSize(isList ? 14 : 13);
+                holder.info.setLineSpacing(0, 1.05f);
                 holder.info.setMaxLines(3);
                 holder.info.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 texts.addView(holder.info);
@@ -1177,7 +1200,10 @@ Compat.applyInsets(root, 0, 0, 0, 0);
             }
             int cw = isList ? dp(72) : dp(prefs.vista() == 2 ? 160 : 112);
             int ch = isList ? dp(52) : (int) (cw * 1.25f);
-            holder.img.setLayoutParams(new LinearLayout.LayoutParams(cw, ch));
+            // Sin asignar LayoutParams nuevos si el tamaño no cambió (scroll).
+            ViewGroup.LayoutParams curLp = holder.img.getLayoutParams();
+            if (curLp == null || curLp.width != cw || curLp.height != ch)
+                holder.img.setLayoutParams(new LinearLayout.LayoutParams(cw, ch));
             int bw = Math.max(cw, 60), bh = Math.max(ch, 60);
             String key = coverKey(rom, bw, bh);
             holder.img.setTag(key);
@@ -1203,7 +1229,7 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                     + (isFavorite(rom) ? ", favorito" : "")
                     + ". Toca para jugar, mantén presionado para opciones");
             holder.cell.setFocusable(true);
-            holder.cell.setMinimumHeight(dp(isList ? 84 : 48));
+            holder.cell.setMinimumHeight(dp(isList ? 88 : 48));
             holder.cell.setOnClickListener(v -> play(rom));
             holder.cell.setOnLongClickListener(v -> { romMenu(rom); return true; });
             return holder.cell;
@@ -2359,16 +2385,85 @@ Compat.applyInsets(root, 0, 0, 0, 0);
 
     private interface Chooser { void onChoose(int i); }
 
+    /** Diálogo con tema propio Orange (fondo del tema, acento, texto blanco):
+     *  nada de aspecto de Ajustes de Android. */
+    private AlertDialog styleOrangeDialog(AlertDialog dialog) {
+        dialog.setOnShowListener(d -> {
+            if (dialog.getWindow() != null) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(fondo()); bg.setCornerRadius(dp(20));
+                bg.setStroke(dp(1), acento());
+                dialog.getWindow().setBackgroundDrawable(bg);
+            }
+            int titleId = getResources().getIdentifier("alertTitle", "id", "android");
+            View titleView = titleId != 0 ? dialog.findViewById(titleId) : null;
+            if (titleView instanceof TextView) {
+                ((TextView) titleView).setTextColor(Color.WHITE);
+                ((TextView) titleView).setMaxLines(2);
+                ((TextView) titleView).setLineSpacing(0, 1.05f);
+            }
+            View msg = dialog.findViewById(android.R.id.message);
+            if (msg instanceof TextView) {
+                ((TextView) msg).setTextColor(0xFFEEEEEE);
+                ((TextView) msg).setTextSize(15);
+                ((TextView) msg).setLineSpacing(0, 1.12f);
+            }
+            for (int which : new int[]{AlertDialog.BUTTON_POSITIVE,
+                    AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL}) {
+                Button b = dialog.getButton(which);
+                if (b != null) {
+                    b.setTextColor(acento()); b.setTextSize(15);
+                    b.setMinHeight(dp(48)); b.setAllCaps(false);
+                    b.setMaxLines(2);
+                }
+            }
+        });
+        return dialog;
+    }
+
     private void choose(String title, String[] opts, int current, Chooser cb) {
-        new AlertDialog.Builder(this).setTitle(title)
-                .setSingleChoiceItems(opts, current, (d, w) -> { cb.onChoose(w); d.dismiss(); })
-                .show();
+        // Lista propia: botones grandes (52 dp), texto completo en 2 líneas
+        // y marca en la opción actual, con el tema elegido.
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(16));
+        scroll.addView(box);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(title).setView(scroll)
+                .setNegativeButton("Cancelar", null).create();
+        for (int i = 0; i < opts.length; i++) {
+            final int idx = i;
+            Button b = new Button(this);
+            b.setText((i == current ? "● " : "○ ") + opts[i]);
+            b.setAllCaps(false);
+            b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            b.setTextColor(Color.WHITE); b.setTextSize(15);
+            b.setMaxLines(2); b.setLineSpacing(0, 1.05f);
+            b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            b.setMinHeight(dp(52));
+            b.setPadding(dp(14), dp(8), dp(14), dp(8));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(i == current ? 0x33FFFFFF : 0x1AFFFFFF);
+            bg.setCornerRadius(dp(14));
+            bg.setStroke(dp(1), i == current ? acento() : 0x44FFFFFF);
+            b.setBackground(bg);
+            b.setOnClickListener(v -> { cb.onChoose(idx); dialog.dismiss(); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(4); lp.bottomMargin = dp(4);
+            box.addView(b, lp);
+        }
+        styleOrangeDialog(dialog).show();
     }
 
     private void showSettings() {
         ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(fondo());
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(fondo());
         box.setPadding(dp(20), dp(10), dp(20), dp(10));
         scroll.addView(box);
 
@@ -2494,11 +2589,14 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
                 "Interfaz y puente propios. Sin juegos ni BIOS incluidos.");
-        about.setTextSize(13);
+        about.setTextColor(0xFFDDDDDD);
+        about.setTextSize(14);
+        about.setLineSpacing(0, 1.15f);
         box.addView(about);
 
-        new AlertDialog.Builder(this).setTitle("⚙ Ajustes y personalizar").setView(scroll)
-                .setPositiveButton("Listo", null).show();
+        styleOrangeDialog(new AlertDialog.Builder(this)
+                .setTitle("⚙ Ajustes y personalizar").setView(scroll)
+                .setPositiveButton("Listo", null).create()).show();
     }
 
     /** Turbo para cualquier botón, con velocidad de alternancia. */
@@ -2509,9 +2607,26 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         boolean[] checked = new boolean[labels.length];
         int mask = prefs.turboMascara();
         for (int i = 0; i < ids.length; i++) checked[i] = (mask & (1 << ids[i])) != 0;
-        new AlertDialog.Builder(this)
-                .setTitle("⚡ Turbo: elige botones")
-                .setMultiChoiceItems(labels, checked, (d, w, isChecked) -> checked[w] = isChecked)
+        // Casillas propias con tema Orange (52 dp, texto en 2 líneas).
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(16));
+        scroll.addView(box);
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            android.widget.CheckBox check = new android.widget.CheckBox(this);
+            check.setText(labels[i]); check.setChecked(checked[i]);
+            check.setTextColor(Color.WHITE); check.setTextSize(15);
+            check.setMaxLines(2); check.setLineSpacing(0, 1.05f);
+            check.setMinHeight(dp(52));
+            check.setButtonTintList(
+                    android.content.res.ColorStateList.valueOf(acento()));
+            check.setOnCheckedChangeListener((v, c) -> checked[idx] = c);
+            box.addView(check);
+        }
+        styleOrangeDialog(new AlertDialog.Builder(this)
+                .setTitle("⚡ Turbo: elige botones").setView(scroll)
                 .setPositiveButton("Guardar", (d, w) -> {
                     int newMask = 0;
                     for (int i = 0; i < ids.length; i++)
@@ -2525,18 +2640,12 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                     int[] periods = {2, 3, 4, 6};
                     int current = prefs.turboPeriodo();
                     int selected = current <= 2 ? 0 : current == 3 ? 1 : current == 4 ? 2 : 3;
-                    new AlertDialog.Builder(this)
-                            .setTitle("⚡ Velocidad del turbo")
-                            .setSingleChoiceItems(speeds, selected, (dd, ww) -> {
-                                prefs.set("turboPeriodo", periods[ww]);
-                                dd.dismiss();
-                                Toast.makeText(this, "Turbo guardado", Toast.LENGTH_SHORT).show();
-                            })
-                            .setNegativeButton("Cancelar", null)
-                            .show();
+                    choose("⚡ Velocidad del turbo", speeds, selected, ww -> {
+                        prefs.set("turboPeriodo", periods[ww]);
+                        Toast.makeText(this, "Turbo guardado", Toast.LENGTH_SHORT).show();
+                    });
                 })
-                .setNegativeButton("Cancelar", null)
-                .show();
+                .setNegativeButton("Cancelar", null).create()).show();
     }
 
     /** Ficha visible del equipo: qué arquitectura usa y qué se detectó. */
@@ -2593,11 +2702,10 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 .append("Enter=Start, Shift=Select.");
         msg.append("\nRender por software RGB565: no depende de GPU ")
                 .append("Mali/Adreno/PowerVR ni de drivers OpenGL/Vulkan.");
-        new AlertDialog.Builder(this)
+        styleOrangeDialog(new AlertDialog.Builder(this)
                 .setTitle("📱 Compatibilidad de este equipo")
                 .setMessage(msg.toString())
-                .setPositiveButton("Listo", null)
-                .show();
+                .setPositiveButton("Listo", null).create()).show();
     }
 
     private void addSection(LinearLayout box, String text) {
@@ -2605,6 +2713,7 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         t.setText(text);
         t.setTextColor(acento());
         t.setTextSize(16);
+        t.setMaxLines(2); t.setLineSpacing(0, 1.05f);
         t.setTypeface(null, android.graphics.Typeface.BOLD);
         t.setPadding(0, dp(16), 0, dp(4));
         box.addView(t);
@@ -2625,12 +2734,15 @@ Compat.applyInsets(root, 0, 0, 0, 0);
     private Button addSettingButton(LinearLayout box, String text, View.OnClickListener click) {
         Button b = new Button(this);
         b.setText(text); b.setAllCaps(false); b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        b.setTextColor(Color.WHITE);
         b.setTextSize(15);
+        b.setMaxLines(2); b.setLineSpacing(0, 1.05f);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
         b.setMinHeight(dp(52));
         b.setPadding(dp(14), dp(8), dp(14), dp(8));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFFF3E7DC); bg.setCornerRadius(dp(14));
-        bg.setStroke(dp(1), 0xFFE0CDB8);
+        bg.setColor(0x22FFFFFF); bg.setCornerRadius(dp(14));
+        bg.setStroke(dp(1), acento());
         b.setBackground(bg);
         if (click != null) b.setOnClickListener(click);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -2646,8 +2758,13 @@ Compat.applyInsets(root, 0, 0, 0, 0);
     private void addSlider(LinearLayout box, String label, int value, int min, int max, IntCb cb) {
         TextView t = new TextView(this);
         t.setText(label + ": " + value + "%");
+        t.setTextColor(Color.WHITE); t.setTextSize(15);
+        t.setMaxLines(2); t.setLineSpacing(0, 1.05f);
+        t.setPadding(0, dp(8), 0, 0);
         box.addView(t);
         SeekBar bar = new SeekBar(this);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(acento()));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(acento()));
         bar.setContentDescription(label);
         bar.setMinHeight(dp(48));
         bar.setMax(max - min); bar.setProgress(value - min);
@@ -2666,7 +2783,10 @@ Compat.applyInsets(root, 0, 0, 0, 0);
     private void addToggle(LinearLayout box, String label, boolean value, BoolCb cb) {
         android.widget.CheckBox check = new android.widget.CheckBox(this);
         check.setText(label); check.setChecked(value);
+        check.setTextColor(Color.WHITE);
+        check.setButtonTintList(android.content.res.ColorStateList.valueOf(acento()));
         check.setTextSize(15);
+        check.setMaxLines(2); check.setLineSpacing(0, 1.05f);
         check.setMinHeight(dp(52));
         check.setOnCheckedChangeListener((v, checked) -> cb.onValue(checked));
         box.addView(check);

@@ -48,14 +48,17 @@ public class ExtrasActivity extends Activity {
         Compat.applyInsets(scroll,0,0,0,0);
         build();
     }
-    @Override public void onConfigurationChanged(android.content.res.Configuration cfg){super.onConfigurationChanged(cfg); if(box!=null)build();}
+    @Override public void onConfigurationChanged(android.content.res.Configuration cfg){super.onConfigurationChanged(cfg); /* Girar no reconstruye: no se pierde lo escrito ni el temporizador. */ if(box!=null)box.requestLayout();}
+    @Override protected void onPause(){super.onPause(); handler.removeCallbacksAndMessages(null);}
+    @Override protected void onResume(){super.onResume(); if(timerRunning)tickTimer();}
+    @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null); super.onDestroy();}
     private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density);}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
-    private TextView title(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextColor(Color.WHITE);t.setTextSize(size);t.setTypeface(null,android.graphics.Typeface.BOLD);t.setPadding(0,dp(14),0,dp(6));box.addView(t);return t;}
+    private TextView title(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextColor(Color.WHITE);t.setTextSize(size);t.setTypeface(null,android.graphics.Typeface.BOLD);t.setMaxLines(2);t.setLineSpacing(0,1.05f);t.setPadding(0,dp(14),0,dp(6));box.addView(t);return t;}
     private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(0xFFDDDDDD);t.setTextSize(15);t.setLineSpacing(0,1.15f);t.setPadding(0,dp(4),0,dp(8));box.addView(t);return t;}
-    private Button button(String s,View.OnClickListener c){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setTextSize(15);b.setMinHeight(dp(52));b.setGravity(Gravity.CENTER_VERTICAL);b.setPadding(dp(14),dp(8),dp(14),dp(8));GradientDrawable bg=new GradientDrawable();bg.setColor(Prefs.TEMA_ACENTO[prefs.tema()]);bg.setCornerRadius(dp(14));b.setBackground(bg);b.setOnClickListener(c);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);lp.topMargin=dp(4);lp.bottomMargin=dp(4);box.addView(b,lp);return b;}
-    private EditText input(String hint,String value,boolean multi){EditText e=new EditText(this);e.setHint(hint);e.setText(value);e.setTextColor(Color.WHITE);e.setHintTextColor(0xFFAAAAAA);e.setMinHeight(dp(52));e.setPadding(dp(14),dp(10),dp(14),dp(10));if(multi){e.setMinLines(5);e.setGravity(Gravity.TOP);}else e.setSingleLine(true);box.addView(e);return e;}
-    private CheckBox toggle(String label,String key,boolean def){CheckBox c=new CheckBox(this);c.setText(label);c.setTextColor(Color.WHITE);c.setTextSize(15);c.setMinHeight(dp(52));c.setChecked(prefs.texto(key,def?"1":"0").equals("1"));c.setOnCheckedChangeListener((v,checked)->prefs.set(key,checked?"1":"0"));box.addView(c);return c;}
+    private Button button(String s,View.OnClickListener c){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setTextSize(15);b.setMinHeight(dp(52));b.setMaxLines(2);b.setLineSpacing(0,1.05f);b.setEllipsize(android.text.TextUtils.TruncateAt.END);b.setGravity(Gravity.CENTER_VERTICAL);b.setPadding(dp(14),dp(8),dp(14),dp(8));GradientDrawable bg=new GradientDrawable();bg.setColor(Prefs.TEMA_ACENTO[prefs.tema()]);bg.setCornerRadius(dp(14));b.setBackground(bg);b.setOnClickListener(c);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);lp.topMargin=dp(4);lp.bottomMargin=dp(4);box.addView(b,lp);return b;}
+    private EditText input(String hint,String value,boolean multi){EditText e=new EditText(this);e.setHint(hint);e.setText(value);e.setTextColor(Color.WHITE);e.setHintTextColor(0xFFAAAAAA);e.setTextSize(15);e.setMinHeight(dp(52));e.setPadding(dp(14),dp(10),dp(14),dp(10));GradientDrawable ibg=new GradientDrawable();ibg.setColor(0x22FFFFFF);ibg.setCornerRadius(dp(14));ibg.setStroke(dp(1),Prefs.TEMA_ACENTO[prefs.tema()]);e.setBackground(ibg);if(multi){e.setMinLines(5);e.setGravity(Gravity.TOP);}else e.setSingleLine(true);box.addView(e);return e;}
+    private CheckBox toggle(String label,String key,boolean def){CheckBox c=new CheckBox(this);c.setText(label);c.setTextColor(Color.WHITE);c.setTextSize(15);c.setMaxLines(2);c.setLineSpacing(0,1.05f);c.setButtonTintList(android.content.res.ColorStateList.valueOf(Prefs.TEMA_ACENTO[prefs.tema()]));c.setMinHeight(dp(52));c.setChecked(prefs.texto(key,def?"1":"0").equals("1"));c.setOnCheckedChangeListener((v,checked)->prefs.set(key,checked?"1":"0"));box.addView(c);return c;}
     private File[] roms(){File[] f=romDir.listFiles((d,n)->{String s=n.toLowerCase(Locale.ROOT);return s.endsWith(".gba")||s.endsWith(".gb")||s.endsWith(".gbc")||s.endsWith(".sgb");}); if(f==null)return new File[0]; Arrays.sort(f,Comparator.comparing(File::getName,String.CASE_INSENSITIVE_ORDER)); return f;}
     private String base(File f){String n=f.getName();int i=n.lastIndexOf('.');return i>0?n.substring(0,i):n;}
     private String ext(File f){String n=f.getName();int i=n.lastIndexOf('.');return i>=0?n.substring(i):".gba";}
@@ -80,6 +83,8 @@ public class ExtrasActivity extends Activity {
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);box.addView(row);
         // Botones del contador dentro de la pantalla (no diálogo texto)
         Button plus=button("＋ Encuentro",v->setCounter(1)); Button minus=button("－ Quitar",v->setCounter(-1)); Button reset=button("↺ Contador a 0",v->{prefs.set("enc:"+romFile.getName(),"0");counterView.setText("👣 Encuentros: 0");});
+        // En fila de verdad (antes quedaban apilados a todo el ancho).
+        for(Button cb:new Button[]{plus,minus,reset}){box.removeView(cb);LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1);clp.setMargins(dp(3),dp(4),dp(3),dp(4));row.addView(cb,clp);}
         timerView=text("⏱ Temporizador: 00:00");
         button("⏱ Iniciar/pausar temporizador",v->{if(timerRunning){timerAccum+=System.currentTimeMillis()-timerStart;timerRunning=false;}else{timerStart=System.currentTimeMillis();timerRunning=true;tickTimer();}});
         button("↺ Temporizador a 0",v->{timerRunning=false;timerAccum=0;timerView.setText("⏱ Temporizador: 00:00");});
@@ -171,7 +176,7 @@ public class ExtrasActivity extends Activity {
         text("Ahorro batería reduce rebobinado; Rendimiento lo hace más frecuente. FPS/frametime se ven arriba en el juego si lo activas.");
     }
     private void setCounter(int d){int n=0;try{n=Integer.parseInt(prefs.texto("enc:"+romFile.getName(),"0"));}catch(Exception ignored){} n=Math.max(0,n+d);prefs.set("enc:"+romFile.getName(),String.valueOf(n));counterView.setText("👣 Encuentros: "+n);}
-    private void tickTimer(){if(!timerRunning)return;long ms=timerAccum+System.currentTimeMillis()-timerStart;long s=ms/1000;timerView.setText(String.format(Locale.ROOT,"⏱ Temporizador: %02d:%02d",s/60,s%60));handler.postDelayed(this::tickTimer,500);}
+    private void tickTimer(){if(!timerRunning)return;long ms=timerAccum+System.currentTimeMillis()-timerStart;long s=ms/1000;timerView.setText(String.format(Locale.ROOT,"⏱ Temporizador: %02d:%02d",s/60,s%60));handler.postDelayed(this::tickTimer,1000);}
     private File noteFile(){File d=new File(getFilesDir(),"notes");d.mkdirs();return new File(d,romFile.getName()+".txt");}
     private String readText(File f){try{return new String(readAll(new FileInputStream(f)),StandardCharsets.UTF_8);}catch(Exception e){return "";}}
     private void writeText(File f,String s){try(FileOutputStream o=new FileOutputStream(f)){o.write(s.getBytes(StandardCharsets.UTF_8));}catch(Exception ignored){}}
