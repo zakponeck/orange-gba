@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zakponeck.orangegba"
-    android:versionCode="24"
-    android:versionName="1.23">
+    android:versionCode="25"
+    android:versionName="1.24">
 
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Escaneo de ROMs en todo el teléfono/SD (solo lectura de ROMs/carátulas) -->
@@ -29,6 +29,10 @@
     <uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false" />
     <uses-feature android:name="android.hardware.sensor.light" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.screen.portrait" android:required="false" />
+    <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.compass" android:required="false" />
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
     <supports-screens
         android:anyDensity="true"

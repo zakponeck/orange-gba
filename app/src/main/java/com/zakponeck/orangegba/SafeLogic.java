@@ -245,6 +245,12 @@ final class SafeLogic {
         return new PokemonResult(valid, total, repaired);
     }
 
+    // ---------- Fecha local sin java.time (API 26) ----------
+    /** Día local (días desde 1970) para un instante y desfase de zona dados. */
+    static long epochDay(long millis, long offsetMillis) {
+        return Math.floorDiv(millis + offsetMillis, 86400000L);
+    }
+
     // ---------- Turbo / estadísticas ----------
     /** Turbo activo en la mitad del ciclo; periodFrames 2=rapidísimo, 6=suave. */
     static boolean turboOn(long frame, int periodFrames) {

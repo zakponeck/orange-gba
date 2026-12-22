@@ -2441,10 +2441,11 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 v -> showDeviceInfo());
 
         TextView about = new TextView(this);
-        about.setText("\nOrange GBA 1.22 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+        about.setText("\nOrange GBA 1.24 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+                "Contacto: vargvikernes05@gmail.com\n" +
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
-                "Interfaz y puente propios. Sin juegos incluidos.");
+                "Interfaz y puente propios. Sin juegos ni BIOS incluidos.");
         about.setTextSize(13);
         box.addView(about);
 
@@ -2514,6 +2515,11 @@ Compat.applyInsets(root, 0, 0, 0, 0);
             }
         } catch (Exception ignored) {}
         msg.append("\nNúcleos CPU: ").append(Runtime.getRuntime().availableProcessors());
+        msg.append("\nProceso: ").append(android.os.Process.is64Bit() ? "64 bits" : "32 bits");
+        try {
+            long page = android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE);
+            if (page > 0) msg.append(" · página de memoria: ").append(page / 1024).append(" KB");
+        } catch (Exception ignored) {}
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         msg.append("\nPantalla: ").append(dm.widthPixels).append('×').append(dm.heightPixels)
                 .append(" · ").append(dm.densityDpi).append(" dpi");

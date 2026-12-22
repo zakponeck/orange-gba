@@ -41,7 +41,7 @@ final class Compat {
     /** Día local (días desde 1970). java.time.LocalDate es API 26 y la app admite Android 7 (API 24). */
     static long epochDay() {
         long ahora = System.currentTimeMillis();
-        return Math.floorDiv(ahora + java.util.TimeZone.getDefault().getOffset(ahora), 86400000L);
+        return SafeLogic.epochDay(ahora, java.util.TimeZone.getDefault().getOffset(ahora));
     }
 
     /** String.join es API 26; esto funciona también en Android 7. */

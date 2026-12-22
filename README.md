@@ -1,7 +1,7 @@
 # 🍊 Orange GBA
 
 Emulador de Game Boy Advance / Game Boy / Game Boy Color para Android, creado por
-**Brandon Alberto Mendoza Morales (zakponeck)**.
+**Brandon Alberto Mendoza Morales (zakponeck)** · vargvikernes05@gmail.com.
 
 Interfaz propia con personalización:
 
@@ -22,6 +22,26 @@ Interfaz propia con personalización:
 - **Multijugador WiFi y Bluetooth**: dos teléfonos en la misma red local o
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
+
+## Novedades 1.24
+
+- **Android 7 sin cierre al abrir juegos**: fusionado el PR #1;
+  `java.time.LocalDate` (API 26) se reemplaza por cálculo propio de día
+  local, comprobado en pruebas JVM. Abrir un juego y ver estadísticas ya
+  no cierran en Android 7.0/7.1.
+- **APK más ligero y arranque más rápido**: recorte R8 sin ofuscar del
+  código no usado de las librerías de importación (7z/RAR/XZ); el dex baja
+  de ~3.4 MB a ~0.7 MB y desaparecen referencias a APIs nuevas de métodos
+  no usados. Puentes nativos con secciones, visibilidad oculta,
+  `--gc-sections` y strip en las 4 arquitecturas.
+- **Compatibilidad declarada**: pantalla vertical/horizontal, cámara y
+  brújula opcionales en el manifiesto (TV/Chromebook/tablet no quedan
+  fuera); Ajustes → Compatibilidad muestra proceso 32/64 bits y tamaño de
+  página de memoria (4/16 KB).
+- **Créditos en Ajustes**: zakponeck, vargvikernes05@gmail.com y núcleo
+  mGBA de Jeffrey Pfau (endrift) acreditado, MPL-2.0. Sin juegos ni BIOS.
+- Límite honesto: importar RAR5 en Android 7 sigue limitado por Junrar
+  (usa `java.time`/`java.nio.file`, API 26); ZIP y 7z no dependen de eso.
 
 ## Novedades 1.23 (pulido)
 

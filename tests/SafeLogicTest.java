@@ -16,6 +16,7 @@ public final class SafeLogicTest {
         testSavBounds();
         testPokemon();
         testTurboAndStreak();
+        testEpochDay();
         System.out.println("SafeLogicTest OK: " + checks + " comprobaciones");
     }
 
@@ -148,6 +149,18 @@ public final class SafeLogicTest {
         check(repaired.repaired == 1 && repaired.valid == 1, "Pokémon repara checksum");
         check(SafeLogic.pokemonChecksum(sav, false).valid == 1, "Pokémon queda válido");
         check(SafeLogic.pokemonChecksum(new byte[10], true).total == 0, "Pokémon .sav chico");
+    }
+
+    private static void testEpochDay() {
+        // Mismo resultado que LocalDate (API 26) sin usarlo en la app (Android 7).
+        long[] instantes = {0L, 86400000L, 1700000000000L, -86400000L, 4102444800000L};
+        long[] desfases = {0L, -6L * 3600000L, 14L * 3600000L, 5L * 3600000L + 1800000L};
+        for (long ms : instantes) for (long off : desfases) {
+            long esperado = java.time.LocalDate.ofEpochDay(
+                    Math.floorDiv(ms + off, 86400000L)).toEpochDay();
+            check(SafeLogic.epochDay(ms, off) == esperado, "epochDay " + ms + "/" + off);
+        }
+        check(SafeLogic.epochDay(0L, -1L) == -1L, "epochDay antes de medianoche local");
     }
 
     private static void testTurboAndStreak() {

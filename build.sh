@@ -59,10 +59,12 @@ for ABI in $ABIS; do
   esac
   "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" \
     --target="$TRIPLE" -O3 -DNDEBUG -fPIC -shared \
-    -Wl,-z,max-page-size=16384 \
+    -ffunction-sections -fdata-sections -fvisibility=hidden \
+    -Wl,--gc-sections -Wl,-z,max-page-size=16384 \
     -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
     app/src/main/cpp/orange_bridge.c \
     -o "$WORK/apk/lib/$ABI/liborange.so" -ldl -llog
+  "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$WORK/apk/lib/$ABI/liborange.so" || true
 
   echo "=== Multijugador local (mGBA nativo estático) $ABI ==="
   cmake -S "$WORK/mgba" -B "$WORK/mgba-mp-$ABI-api24" \
@@ -84,7 +86,8 @@ for ABI in $ABIS; do
   "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" \
     --target="$TRIPLE" -O3 -DNDEBUG -DCOLOR_16_BIT -DCOLOR_5_6_5 \
     -DBUILD_STATIC -DENABLE_DIRECTORIES -DENABLE_VFS -DENABLE_VFS_FD -DM_CORE_GB -DM_CORE_GBA -DUSE_PTHREADS \
-    -fPIC -shared -Wl,-z,max-page-size=16384 \
+    -ffunction-sections -fdata-sections -fvisibility=hidden \
+    -fPIC -shared -Wl,--gc-sections -Wl,-z,max-page-size=16384 \
     -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
     -I"$WORK/mgba/include" -I"$WORK/mgba-mp-$ABI-api24/include" \
     app/src/main/cpp/orange_mp.c \
@@ -123,7 +126,41 @@ PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar"
 mkdir -p "$WORK/classes"
 find app/src/main/java "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
 javac -encoding UTF-8 -source 17 -target 17 -cp "$PLATFORM:$DEPS_CP" -d "$WORK/classes" @"$WORK/sources.txt"
-"$BT/d8" --lib "$PLATFORM" --min-api 24 --output "$WORK" $(find "$WORK/classes" -name '*.class') "$DEPS"/*.jar
+# R8 (viene con cmdline-tools) recorta el código no usado de las librerías
+# sin ofuscar: dex mucho más chico, arranque más rápido y sin referencias
+# java.time/java.nio.file de métodos no usados (Android 7 no los tiene).
+# Sin R8 se usa d8 --release como antes.
+R8_JAR=""
+for cand in "$ANDROID_HOME/cmdline-tools/latest/lib/r8.jar" \
+            "$ANDROID_HOME/../cmdline-tools/latest/lib/r8.jar" \
+            "${ANDROID_SDK_ROOT:-}/cmdline-tools/latest/lib/r8.jar"; do
+  if [ -f "$cand" ]; then R8_JAR="$cand"; break; fi
+done
+if [ -n "$R8_JAR" ]; then
+  echo "Dex con R8 (recorte sin ofuscar): $R8_JAR"
+  rm -f "$WORK/classes.dex" "$WORK/r8-out.zip"
+  java -cp "$R8_JAR" com.android.tools.r8.R8 --release --min-api 24 \
+    --lib "$PLATFORM" --pg-conf app/proguard-rules.pro \
+    --output "$WORK/r8-out.zip" \
+    $(find "$WORK/classes" -name '*.class') "$DEPS"/*.jar
+  # Solo classes.dex: los recursos META-INF de las librerías no van al APK.
+  python3 - "$WORK/r8-out.zip" "$WORK/classes.dex" <<'PYEOF'
+import sys, zipfile
+src = zipfile.ZipFile(sys.argv[1])
+open(sys.argv[2], 'wb').write(src.read('classes.dex'))
+print("classes.dex recortado:", len(src.read('classes.dex')), "bytes")
+PYEOF
+else
+  echo "Sin R8: dex con d8 --release"
+  "$BT/d8" --release --lib "$PLATFORM" --min-api 24 --output "$WORK" $(find "$WORK/classes" -name '*.class') "$DEPS"/*.jar
+fi
+# Guardia Android 7: LocalDate (API 26) no debe volver al dex.
+python3 - "$WORK/classes.dex" <<'PYEOF'
+import sys
+dex = open(sys.argv[1], 'rb').read()
+assert b'Ljava/time/LocalDate;' not in dex, "java.time.LocalDate en el dex: rompe Android 7"
+print("Sin java.time.LocalDate en el dex (Android 7 OK)")
+PYEOF
 
 # 4) Empaquetar, alinear y firmar
 cp "$WORK/unsigned.apk" "$WORK/orange.apk"
