@@ -19,6 +19,11 @@ jobs:
     name: Build APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/26.3.11579264
+      SDKMANAGER: /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,30 +36,25 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install SDK packages (platform 35, build-tools 35, NDK r26d)
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
 
       - name: Restore signing keystore
         env:
-          KEYSTORE_B64: ${{ secrets.ORANGE_GBA_KEYSTORE_B64 }}
+          KEYSTORE_B64: ${{ secrets.ORANGE_KEYSTORE_BASE64 }}
         run: |
           if [ -z "$KEYSTORE_B64" ]; then
-            echo "::error::Missing ORANGE_GBA_KEYSTORE_B64 secret"
+            echo "::error::Missing ORANGE_KEYSTORE_BASE64 secret"
             exit 1
           fi
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/orange-gba-release.jks"
-          echo "ORANGE_GBA_KEYSTORE=$RUNNER_TEMP/orange-gba-release.jks" >> "$GITHUB_ENV"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/orange-release.jks"
+          echo "ORANGE_KEYSTORE=$RUNNER_TEMP/orange-release.jks" >> "$GITHUB_ENV"
 
       - name: Build release APK
         env:
-          ORANGE_GBA_KEYSTORE_PASSWORD: ${{ secrets.ORANGE_GBA_KEYSTORE_PASSWORD }}
-          ORANGE_GBA_KEY_ALIAS: ${{ secrets.ORANGE_GBA_KEY_ALIAS }}
-          ORANGE_GBA_KEY_PASSWORD: ${{ secrets.ORANGE_GBA_KEY_PASSWORD }}
+          ORANGE_KEYSTORE_PASSWORD: ${{ secrets.ORANGE_KEYSTORE_PASSWORD }}
         run: bash ./build.sh
 
       - name: Upload APK artifact
