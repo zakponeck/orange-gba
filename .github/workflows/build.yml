@@ -1,0 +1,67 @@
+name: Build Orange GBA APK
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages (platform 35, build-tools 35, NDK r26d)
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ORANGE_GBA_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Missing ORANGE_GBA_KEYSTORE_B64 secret"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/orange-gba-release.jks"
+          echo "ORANGE_GBA_KEYSTORE=$RUNNER_TEMP/orange-gba-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        env:
+          ORANGE_GBA_KEYSTORE_PASSWORD: ${{ secrets.ORANGE_GBA_KEYSTORE_PASSWORD }}
+          ORANGE_GBA_KEY_ALIAS: ${{ secrets.ORANGE_GBA_KEY_ALIAS }}
+          ORANGE_GBA_KEY_PASSWORD: ${{ secrets.ORANGE_GBA_KEY_PASSWORD }}
+        run: bash ./build.sh
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orange-GBA-APK
+          path: Orange-GBA-v*.apk
+          if-no-files-found: error
+          retention-days: 30
