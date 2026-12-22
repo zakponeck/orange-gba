@@ -255,6 +255,19 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp5.leftMargin = dp(8);
         actions2.addView(multi, lp5);
+        String tagSel = prefs.texto("etiquetaSel", "");
+        Button tags = chip("🏷 " + (tagSel.isEmpty() ? "Etiquetas" : tagSel));
+        tags.setOnClickListener(v -> chooseTag());
+        LinearLayout.LayoutParams lpTag = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpTag.leftMargin = dp(8);
+        actions2.addView(tags, lpTag);
+        Button extras = chip("🧩 Segunda ronda");
+        extras.setOnClickListener(v -> startActivity(new Intent(this, ExtrasActivity.class)));
+        LinearLayout.LayoutParams lpExtras = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpExtras.leftMargin = dp(8);
+        actions2.addView(extras, lpExtras);
         Button logros = chip("🏆 Logros");
         logros.setOnClickListener(v -> showAchievements());
         LinearLayout.LayoutParams lp4 = new LinearLayout.LayoutParams(
@@ -367,6 +380,12 @@ public class MainActivity extends Activity {
         if (prefs.biblioteca() == 1) roms.removeIf(f -> !prefs.favorito(f.getName()));
         String colSel = prefs.texto("coleccionSel", "");
         if (!colSel.isEmpty()) roms.removeIf(f -> !colSel.equals(prefs.coleccion(f.getName())));
+        String tagSel = prefs.texto("etiquetaSel", "");
+        if (!tagSel.isEmpty()) roms.removeIf(f -> {
+            for (String t : prefs.etiquetas(f.getName()).split(","))
+                if (t.trim().equalsIgnoreCase(tagSel)) return false;
+            return true;
+        });
         if (prefs.biblioteca() == 2) roms.removeIf(f -> prefs.ultimo(f.getName()) == 0);
         Comparator<File> byName = Comparator.comparing(
                 (File f) -> f.getName().toLowerCase(java.util.Locale.ROOT));
@@ -699,11 +718,30 @@ public class MainActivity extends Activity {
         startActivity(i);
     }
 
+    private void chooseTag() {
+        java.util.TreeSet<String> all = new java.util.TreeSet<>();
+        File[] files = romDir.listFiles();
+        if (files != null) for (File f : files)
+            for (String t : prefs.etiquetas(f.getName()).split(","))
+                if (!t.trim().isEmpty()) all.add(t.trim());
+        java.util.List<String> opts = new ArrayList<>();
+        opts.add("Todas las etiquetas"); opts.addAll(all);
+        if (all.isEmpty()) {
+            Toast.makeText(this, "Sin etiquetas: mantén presionado un juego → Segunda ronda", Toast.LENGTH_LONG).show();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("🏷 Filtrar por etiqueta")
+                .setItems(opts.toArray(new String[0]), (d, w) -> {
+                    prefs.set("etiquetaSel", w == 0 ? "" : opts.get(w));
+                    buildUi();
+                }).show();
+    }
+
     private void romMenu(File rom) {
         String[] opts = {"▶ Jugar", prefs.favorito(rom.getName()) ? "☆ Quitar favorito" : "★ Marcar favorito",
                 "🖼 Cambiar carátula", "↺ Quitar carátula", "🗂 Colección",
                 "💾 Exportar partida (.sav)", "📂 Importar partida (.sav)",
-                "ℹ Información", "✎ Renombrar", "🗑 Eliminar ROM"};
+                "ℹ Información", "✎ Renombrar", "🧩 Segunda ronda (etiquetas/notas/parche/editor)", "🗑 Eliminar ROM"};
         new AlertDialog.Builder(this)
                 .setTitle(displayName(rom))
                 .setItems(opts, (d, w) -> {
@@ -757,10 +795,17 @@ public class MainActivity extends Activity {
                                             "\nVeces jugado: " + prefs.veces(rom.getName()) +
                                             "\nFavorito: " + (prefs.favorito(rom.getName()) ? "sí" : "no") +
                                             "\nColección: " + (prefs.coleccion(rom.getName()).isEmpty() ? "—" : prefs.coleccion(rom.getName())) +
+                                            "\nEtiquetas: " + (prefs.etiquetas(rom.getName()).isEmpty() ? "—" : prefs.etiquetas(rom.getName())) +
                                             "\nTiempo jugado: " + (prefs.segundos(rom.getName()) / 60) + " min")
                                     .setPositiveButton("Cerrar", null).show(); break;
                         case 8: renameRom(rom); break;
-                        case 9:
+                        case 9: {
+                            Intent ex = new Intent(this, ExtrasActivity.class);
+                            ex.putExtra("rom", rom.getAbsolutePath());
+                            startActivity(ex);
+                            break;
+                        }
+                        case 10:
                             new AlertDialog.Builder(this)
                                     .setTitle("Eliminar ROM")
                                     .setMessage("Se borra «" + displayName(rom) + "» de Orange GBA. Tu archivo original no se toca y tu partida/estados se conservan por si la vuelves a agregar.")
@@ -1452,6 +1497,9 @@ public class MainActivity extends Activity {
         addToggle(box, "📳 Vibración del cartucho (rumble)", prefs.rumble(),
                 v -> prefs.set("rumble", v));
 
+        addSection(box, "🧩 Segunda ronda");
+        addSettingButton(box, "🧩 Duplicados, etiquetas, sync, skins y accesibilidad",
+                v -> startActivity(new Intent(this, ExtrasActivity.class)));
         addSection(box, "💾 Respaldo");
         addSettingButton(box, "💾 Exportar respaldo (partidas/estados/carátulas)", v -> {
             Intent out = new Intent(Intent.ACTION_CREATE_DOCUMENT);

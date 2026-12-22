@@ -9,7 +9,7 @@ public class Prefs {
     public static final int[] TEMA_ACENTO = {0xFFFF7A00, 0xFFFF7A00, 0xFFFF7A00, 0xFF2196F3, 0xFF9C27B0, 0xFF00C853};
     public static final String[] ESTILOS_BOTON = {"Clásico naranja", "Cristal", "Neón", "Retro gris", "Burbuja", "Minimalista"};
     public static final String[] VISTAS = {"Cuadrícula carátulas", "Lista", "Cuadrícula grande"};
-    public static final String[] FILTROS = {"Ninguno", "Suave", "LCD", "CRT", "Colores vivos", "Píxel perfecto"};
+    public static final String[] FILTROS = {"Ninguno", "Suave", "LCD", "CRT", "Colores vivos", "Píxel perfecto", "CRT suave", "LCD rejilla", "Scanlines", "Saturado cine"};
     public static final String[] ORDENES = {"Favoritos y nombre", "Nombre A-Z", "Nombre Z-A", "Recientes", "Más jugados", "Tiempo jugado", "Tamaño"};
     public static final String[] PALETAS_GB = {"Grayscale", "DMG Green", "GB Pocket", "GB Light", "GBC Green →", "GBC Blue ←", "GBC Red ↑A", "GBC Gray ←B", "SGB 1-A", "SGB 2-A", "SGB 3-A", "SGB 4-A"};
     public static final String[] CORRECCION_COLOR = {"OFF", "Auto", "GBA", "GBC"};
@@ -63,6 +63,8 @@ public class Prefs {
     public boolean rumble() { return sp.getBoolean("rumble", true); }
     public int gamepadKey(String accion, int def) { return sp.getInt("pad:" + accion, def); }
     public String coleccion(String rom) { return sp.getString("col:" + rom, ""); }
+    public String etiquetas(String rom) { return sp.getString("tags:" + rom, ""); }
+    public boolean opcion(String k, boolean def) { return sp.getString(k, def ? "1" : "0").equals("1"); }
     public long segundos(String rom) { return sp.getLong("secs:" + rom, 0); }
     public boolean favorito(String rom) { return sp.getBoolean("fav:" + rom, false); }
     public long ultimo(String rom) { return sp.getLong("last:" + rom, 0); }
@@ -75,7 +77,7 @@ public class Prefs {
      */
     public void renombrarRom(String viejo, String nuevo) {
         if (viejo == null || nuevo == null || viejo.equals(nuevo)) return;
-        String[] prefijos = {"fav:", "col:", "secs:", "last:", "plays:", "cheats:"};
+        String[] prefijos = {"fav:", "col:", "secs:", "last:", "plays:", "cheats:", "tags:", "enc:"};
         String[] prefijosPos = {"posx:", "posy:", "bscale:"};
         android.content.SharedPreferences.Editor e = sp.edit();
         for (java.util.Map.Entry<String, ?> en : sp.getAll().entrySet()) {

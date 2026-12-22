@@ -1,0 +1,363 @@
+
+package com.zakponeck.orangegba;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.util.Base64;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.*;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.zip.*;
+
+/** Segunda ronda: biblioteca pro, parches, notas, sync, accesibilidad y límites honestos. */
+public class ExtrasActivity extends Activity {
+    private static final int REQ_PATCH=11, REQ_GUIDE=12, REQ_SYNC_FOLDER=13;
+    private Prefs prefs; private File romDir, romFile; private LinearLayout box;
+    private TextView status, counterView, timerView;
+    private long timerStart=0, timerAccum=0; private boolean timerRunning=false;
+    private final android.os.Handler handler=new android.os.Handler(android.os.Looper.getMainLooper());
+
+    @Override protected void onCreate(Bundle b){
+        super.onCreate(b); prefs=new Prefs(this);
+        romDir=new File(getFilesDir(),"roms"); romDir.mkdirs();
+        String rp=getIntent().getStringExtra("rom"); if(rp!=null) romFile=new File(rp);
+        ScrollView scroll=new ScrollView(this); scroll.setBackgroundColor(Prefs.TEMA_FONDO[prefs.tema()]);
+        box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(16),dp(16),dp(16),dp(32));
+        scroll.addView(box); setContentView(scroll);
+        scroll.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets bars=insets.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout()); v.setPadding(bars.left,bars.top,bars.right,bars.bottom); return insets;});
+        build();
+    }
+    private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density);}
+    private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+    private TextView title(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextColor(Color.WHITE);t.setTextSize(size);t.setTypeface(null,android.graphics.Typeface.BOLD);t.setPadding(0,dp(14),0,dp(6));box.addView(t);return t;}
+    private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(0xFFDDDDDD);t.setTextSize(15);t.setLineSpacing(0,1.15f);t.setPadding(0,dp(4),0,dp(8));box.addView(t);return t;}
+    private Button button(String s,View.OnClickListener c){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setTextSize(15);b.setMinHeight(dp(52));b.setGravity(Gravity.CENTER_VERTICAL);b.setPadding(dp(14),dp(8),dp(14),dp(8));GradientDrawable bg=new GradientDrawable();bg.setColor(Prefs.TEMA_ACENTO[prefs.tema()]);bg.setCornerRadius(dp(14));b.setBackground(bg);b.setOnClickListener(c);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);lp.topMargin=dp(4);lp.bottomMargin=dp(4);box.addView(b,lp);return b;}
+    private EditText input(String hint,String value,boolean multi){EditText e=new EditText(this);e.setHint(hint);e.setText(value);e.setTextColor(Color.WHITE);e.setHintTextColor(0xFFAAAAAA);e.setMinHeight(dp(52));e.setPadding(dp(14),dp(10),dp(14),dp(10));if(multi){e.setMinLines(5);e.setGravity(Gravity.TOP);}else e.setSingleLine(true);box.addView(e);return e;}
+    private CheckBox toggle(String label,String key,boolean def){CheckBox c=new CheckBox(this);c.setText(label);c.setTextColor(Color.WHITE);c.setTextSize(15);c.setMinHeight(dp(52));c.setChecked(prefs.texto(key,def?"1":"0").equals("1"));c.setOnCheckedChangeListener((v,checked)->prefs.set(key,checked?"1":"0"));box.addView(c);return c;}
+    private File[] roms(){File[] f=romDir.listFiles((d,n)->{String s=n.toLowerCase(Locale.ROOT);return s.endsWith(".gba")||s.endsWith(".gb")||s.endsWith(".gbc")||s.endsWith(".sgb");}); if(f==null)return new File[0]; Arrays.sort(f,Comparator.comparing(File::getName,String.CASE_INSENSITIVE_ORDER)); return f;}
+    private String base(File f){String n=f.getName();int i=n.lastIndexOf('.');return i>0?n.substring(0,i):n;}
+    private String ext(File f){String n=f.getName();int i=n.lastIndexOf('.');return i>=0?n.substring(i):".gba";}
+
+    private void build(){
+        box.removeAllViews();
+        title("🧩 Segunda ronda",24);
+        text(romFile==null?"Biblioteca, sincronización, skins, accesibilidad y extras.":"Juego: "+romFile.getName());
+        status=text("");
+        if(romFile!=null) gameSection();
+        librarySection(); syncSection(); lookSection(); accessSection(); raSection(); limitsSection();
+    }
+    private void gameSection(){
+        title("🎮 Este juego",19);
+        EditText tags=input("Etiquetas separadas por coma (ej. Pokémon, RPG, hack)",prefs.texto("tags:"+romFile.getName(),""),false);
+        button("🏷 Guardar etiquetas",v->{prefs.set("tags:"+romFile.getName(),tags.getText().toString().trim());toast("Etiquetas guardadas; filtra desde 🏷 en biblioteca");});
+        EditText notes=input("Notas / guía offline de este juego",readText(noteFile()),true);
+        button("📝 Guardar notas/guía",v->{writeText(noteFile(),notes.getText().toString());toast("Notas guardadas offline");});
+        button("📂 Importar guía .txt offline",v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("text/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,REQ_GUIDE);});
+        counterView=text("👣 Encuentros: "+prefs.texto("enc:"+romFile.getName(),"0"));
+        LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);box.addView(row);
+        // Botones del contador dentro de la pantalla (no diálogo texto)
+        Button plus=button("＋ Encuentro",v->setCounter(1)); Button minus=button("－ Quitar",v->setCounter(-1)); Button reset=button("↺ Contador a 0",v->{prefs.set("enc:"+romFile.getName(),"0");counterView.setText("👣 Encuentros: 0");});
+        timerView=text("⏱ Temporizador: 00:00");
+        button("⏱ Iniciar/pausar temporizador",v->{if(timerRunning){timerAccum+=System.currentTimeMillis()-timerStart;timerRunning=false;}else{timerStart=System.currentTimeMillis();timerRunning=true;tickTimer();}});
+        button("↺ Temporizador a 0",v->{timerRunning=false;timerAccum=0;timerView.setText("⏱ Temporizador: 00:00");});
+        button("🧩 Aplicar parche IPS / UPS / BPS (crea ROM nueva)",v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,REQ_PATCH);});
+        saveEditor();
+    }
+    private void setCounter(int d){int n=0;try{n=Integer.parseInt(prefs.texto("enc:"+romFile.getName(),"0"));}catch(Exception ignored){} n=Math.max(0,n+d);prefs.set("enc:"+romFile.getName(),String.valueOf(n));counterView.setText("👣 Encuentros: "+n);}
+    private void tickTimer(){if(!timerRunning)return;long ms=timerAccum+System.currentTimeMillis()-timerStart;long s=ms/1000;timerView.setText(String.format(Locale.ROOT,"⏱ Temporizador: %02d:%02d",s/60,s%60));handler.postDelayed(this::tickTimer,500);}
+    private File noteFile(){File d=new File(getFilesDir(),"notes");d.mkdirs();return new File(d,romFile.getName()+".txt");}
+    private String readText(File f){try{return new String(readAll(new FileInputStream(f)),StandardCharsets.UTF_8);}catch(Exception e){return "";}}
+    private void writeText(File f,String s){try(FileOutputStream o=new FileOutputStream(f)){o.write(s.getBytes(StandardCharsets.UTF_8));}catch(Exception ignored){}}
+    private void saveEditor(){
+        File sav=new File(new File(getFilesDir(),"saves"),romFile.getName()+".sav");
+        text("🛠 Editor de partida .sav: "+(sav.exists()?sav.length()+" bytes":"aún no hay .sav")+". Antes de escribir se crea respaldo con fecha en saves/respaldos-editor.");
+        EditText off=input("Desplazamiento hex (ej. 0x100 o 100)", "0x0",false);
+        EditText val=input("Valor hex (ej. FF o 9999)", "",false);
+        EditText size=input("Bytes a escribir: 1, 2 o 4 (little-endian)", "1",false);
+        button("✎ Escribir en .sav con respaldo",v->{
+            try{
+                if(!sav.exists()){toast("No hay partida .sav todavía");return;}
+                int o=parseHex(off.getText().toString()); long value=parseHexLong(val.getText().toString()); int n=Integer.parseInt(size.getText().toString().trim());
+                if(n!=1&&n!=2&&n!=4)throw new Exception("bytes");
+                byte[] data=readAll(new FileInputStream(sav)); if(o<0||o+n>data.length)throw new Exception("fuera");
+                File bakDir=new File(new File(getFilesDir(),"saves"),"respaldos-editor");bakDir.mkdirs();
+                File bak=new File(bakDir,romFile.getName()+"."+System.currentTimeMillis()+".bak");
+                try(FileOutputStream o2=new FileOutputStream(bak)){o2.write(data);}
+                for(int i=0;i<n;i++)data[o+i]=(byte)((value>>(8*i))&0xFF);
+                File tmp=new File(sav.getAbsolutePath()+".tmp");try(FileOutputStream o2=new FileOutputStream(tmp)){o2.write(data);o2.getFD().sync();}
+                if(!tmp.renameTo(sav)){try(FileOutputStream o2=new FileOutputStream(sav)){o2.write(data);}tmp.delete();}
+                toast("Guardado. Respaldo: "+bak.getName());
+            }catch(Exception e){toast("No se escribió: revisa desplazamiento, valor y tamaño");}
+        });
+    }
+    private int parseHex(String s){s=s.trim().toLowerCase(Locale.ROOT);if(s.startsWith("0x"))s=s.substring(2);return Integer.parseInt(s,16);}
+    private long parseHexLong(String s){s=s.trim().toLowerCase(Locale.ROOT);if(s.startsWith("0x"))s=s.substring(2);return Long.parseLong(s,16);}
+
+    private void librarySection(){
+        title("📚 Biblioteca pro",19);
+        text("Colecciones ya existen manteniendo presionado un juego. Aquí: etiquetas, duplicados exactos por SHA-256 y parches por juego.");
+        button("🔎 Buscar duplicados exactos",v->findDuplicates());
+        button("🏷 Ver etiquetas usadas",v->{
+            TreeSet<String> all=new TreeSet<>();for(File f:roms())for(String t:prefs.texto("tags:"+f.getName(),"").split(","))if(!t.trim().isEmpty())all.add(t.trim());
+            status.setText(all.isEmpty()?"Sin etiquetas todavía. Abre un juego → Segunda ronda → Etiquetas.":"Etiquetas: "+String.join(", ",all));
+        });
+    }
+    private void findDuplicates(){
+        status.setText("Calculando SHA-256…");
+        new Thread(()->{
+            Map<String,List<File>> map=new HashMap<>();
+            for(File f:roms()){try{String h=sha256(f);map.computeIfAbsent(h,k->new ArrayList<>()).add(f);}catch(Exception ignored){}}
+            List<List<File>> groups=new ArrayList<>();for(List<File> g:map.values())if(g.size()>1)groups.add(g);
+            runOnUiThread(()->{
+                if(groups.isEmpty()){status.setText("✅ Sin duplicados exactos.");return;}
+                StringBuilder sb=new StringBuilder("Duplicados exactos:\n");
+                for(List<File> g:groups){sb.append("• ");for(File f:g)sb.append(f.getName()).append("  ");sb.append("\n");}
+                status.setText(sb.toString());
+                new AlertDialog.Builder(this).setTitle("Borrar copias duplicadas").setMessage(sb+"\nSe conserva la primera de cada grupo y se borran solo las ROM repetidas. Partidas/estados no se tocan.")
+                    .setPositiveButton("Borrar repetidas", (d,w)->{int n=0;for(List<File> g:groups)for(int i=1;i<g.size();i++)if(g.get(i).delete())n++;toast(n+" duplicada(s) borradas");status.setText("✅ "+n+" duplicada(s) borradas.");})
+                    .setNegativeButton("Cancelar",null).show();
+            });
+        }).start();
+    }
+    private String sha256(File f)throws Exception{MessageDigest md=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(f)){byte[] buf=new byte[65536];int n;while((n=in.read(buf))>0)md.update(buf,0,n);}StringBuilder sb=new StringBuilder();for(byte b:md.digest())sb.append(String.format(Locale.ROOT,"%02x",b));return sb.toString();}
+
+    private void syncSection(){
+        title("☁ Sincronizar partidas/estados",19);
+        text("Respaldo ZIP con partidas, estados y carátulas. WebDAV directo; Drive/SMB por carpeta elegida del sistema (la app de Drive o tu explorador pone la carpeta). Sender/compartir usa el selector de Android.");
+        EditText url=input("URL WebDAV del archivo (https://…/orange-gba-respaldo.zip)",prefs.texto("webdavUrl",""),false);
+        EditText user=input("Usuario WebDAV",prefs.texto("webdavUser",""),false);
+        EditText pass=input("Contraseña WebDAV (queda en este teléfono)",prefs.texto("webdavPass",""),false);pass.setInputType(0x81);
+        button("☁ Subir respaldo a WebDAV",v->{saveWebdav(url,user,pass);syncWebdav(true);});
+        button("☁ Bajar respaldo de WebDAV",v->{saveWebdav(url,user,pass);new AlertDialog.Builder(this).setTitle("Bajar respaldo").setMessage("Reemplazará partidas/estados/carátulas actuales con los del servidor.").setPositiveButton("Bajar", (d,w)->syncWebdav(false)).setNegativeButton("Cancelar",null).show();});
+        button("📁 Sincronizar con carpeta (Drive/SMB/SD)",v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);startActivityForResult(i,REQ_SYNC_FOLDER);});
+        button("📤 Compartir respaldo (Sender / otra app)",v->shareBackup());
+    }
+    private void saveWebdav(EditText u,EditText user,EditText p){prefs.set("webdavUrl",u.getText().toString().trim());prefs.set("webdavUser",user.getText().toString().trim());prefs.set("webdavPass",p.getText().toString());}
+    private File makeBackupZip()throws Exception{
+        File out=new File(getCacheDir(),"orange-gba-respaldo.zip");
+        try(ZipOutputStream z=new ZipOutputStream(new FileOutputStream(out))){
+            addDir(z,new File(getFilesDir(),"saves"),"saves");addDir(z,new File(getFilesDir(),"states"),"states");addDir(z,new File(getFilesDir(),"covers"),"covers");addDir(z,new File(getFilesDir(),"notes"),"notes");
+        } return out;
+    }
+    private void addDir(ZipOutputStream z,File dir,String prefix)throws Exception{
+        if(!dir.exists())return;File[] fs=dir.listFiles();if(fs==null)return;
+        for(File f:fs){if(f.isDirectory()){addDir(z,f,prefix+"/"+f.getName());continue;}z.putNextEntry(new ZipEntry(prefix+"/"+f.getName()));try(InputStream in=new FileInputStream(f)){copy(in,z);}z.closeEntry();}
+    }
+    private void restoreBackupZip(File zip)throws Exception{
+        try(ZipInputStream z=new ZipInputStream(new FileInputStream(zip))){
+            ZipEntry e;while((e=z.getNextEntry())!=null){
+                String name=e.getName();if(name.contains(".."))continue;
+                String[] parts=name.split("/",2);if(parts.length<2)continue;
+                if(!(parts[0].equals("saves")||parts[0].equals("states")||parts[0].equals("covers")||parts[0].equals("notes")))continue;
+                File dst=new File(new File(getFilesDir(),parts[0]),parts[1]);dst.getParentFile().mkdirs();
+                try(FileOutputStream o=new FileOutputStream(dst)){copy(z,o);}
+            }
+        }
+    }
+    private void syncWebdav(boolean upload){
+        String url=prefs.texto("webdavUrl","");if(url.isEmpty()){toast("Pon la URL WebDAV");return;}
+        status.setText(upload?"Subiendo respaldo…":"Bajando respaldo…");
+        new Thread(()->{try{
+            HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();c.setConnectTimeout(20000);c.setReadTimeout(60000);
+            String user=prefs.texto("webdavUser","");if(!user.isEmpty())c.setRequestProperty("Authorization","Basic "+Base64.encodeToString((user+":"+prefs.texto("webdavPass","")).getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP));
+            if(upload){File zip=makeBackupZip();c.setRequestMethod("PUT");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/zip");try(OutputStream o=c.getOutputStream();InputStream in=new FileInputStream(zip)){copy(in,o);}}
+            int code=c.getResponseCode();if(code<200||code>=300)throw new Exception("HTTP "+code);
+            if(!upload){File tmp=new File(getCacheDir(),"webdav-bajada.zip");try(InputStream in=c.getInputStream();FileOutputStream o=new FileOutputStream(tmp)){copy(in,o);}restoreBackupZip(tmp);}
+            runOnUiThread(()->status.setText(upload?"✅ Respaldo subido a WebDAV":"✅ Respaldo bajado y restaurado"));
+        }catch(Exception e){runOnUiThread(()->status.setText("❌ WebDAV: "+e.getMessage()));}}).start();
+    }
+    private void shareBackup(){
+        new Thread(()->{try{File zip=makeBackupZip();Uri uri=Uri.parse("content://"+getPackageName()+".fileprovider/"+zip.getName());
+            Intent i=new Intent(Intent.ACTION_SEND);i.setType("application/zip");i.putExtra(Intent.EXTRA_STREAM,uri);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            runOnUiThread(()->startActivity(Intent.createChooser(i,"Compartir respaldo Orange GBA")));
+        }catch(Exception e){runOnUiThread(()->toast("No se pudo preparar respaldo"));}}).start();
+    }
+
+    private void lookSection(){
+        title("🎨 Skins y shaders",19);
+        String[] skins={"GBA clásica (morada)","GBA SP (vertical)","Game Boy Micro (compacta)","Orange (naranja)"};
+        int curTmp=3;try{curTmp=Integer.parseInt(prefs.texto("skin","3"));}catch(Exception ignored){} final int cur=Math.max(0,Math.min(3,curTmp));
+        button("🎮 Skin: "+skins[cur],v->new AlertDialog.Builder(this).setTitle("Skin de consola").setSingleChoiceItems(skins,cur,(d,w)->{
+            prefs.set("skin",String.valueOf(w));
+            if(w==0){prefs.set("orientacion",0);prefs.set("carcasaHorizontal",1);}
+            else if(w==1){prefs.set("orientacion",1);}
+            else if(w==2){prefs.set("orientacion",0);prefs.set("carcasaHorizontal",3);prefs.set("tamano",80);}
+            else {prefs.set("orientacion",0);prefs.set("carcasaHorizontal",0);}
+            d.dismiss();build();toast("Skin aplicada al abrir el juego");
+        }).show());
+        button("📺 Shader/filtro: "+Prefs.FILTROS[prefs.filtroPantalla()],v->new AlertDialog.Builder(this).setTitle("Shader / filtro").setSingleChoiceItems(Prefs.FILTROS,prefs.filtroPantalla(),(d,w)->{prefs.set("filtroPantalla",w);prefs.set("filtro",w==1);d.dismiss();build();}).show());
+        toggle("🔢 Escalado entero (píxeles exactos, bandas si sobra)","escaladoEntero",false);
+        toggle("👆 Gestos: doble toque pausa, deslizar arriba guarda estado rápido","gestos",true);
+        String[] pads={"Estándar","ShanWan Mini","Terios TX3","Xbox","PlayStation"};
+        int pcTmp=0;try{pcTmp=Integer.parseInt(prefs.texto("padPerfil","0"));}catch(Exception ignored){} final int pc=Math.max(0,Math.min(4,pcTmp));
+        button("🎮 Perfil de mando: "+pads[pc],v->new AlertDialog.Builder(this).setTitle("Perfil de mando").setSingleChoiceItems(pads,pc,(d,w)->{prefs.set("padPerfil",String.valueOf(w));applyPadProfile(w);d.dismiss();build();toast("Perfil aplicado; puedes remapear en el juego ☰");}).show());
+        text("MP4: en el juego ☰ → Grabar MP4 corto. GIF sigue disponible.");
+    }
+    private void applyPadProfile(int w){
+        // ShanWan/Terios en modo XInput reportan como Xbox; PlayStation intercambia A/B y X/Y.
+        String[] actions={"A","B","L","R","SELECT","START","Arriba","Abajo","Izquierda","Derecha"};
+        int[] xbox={96,97,102,103,109,108,19,20,21,22};
+        int[] ps={97,96,102,103,109,108,19,20,21,22};
+        int[] vals=w==4?ps:xbox;
+        for(int i=0;i<actions.length;i++)prefs.set("pad:"+actions[i],vals[i]);
+    }
+    private void accessSection(){
+        title("♿ Accesibilidad",19);
+        toggle("🔘 Botones grandes","botonesGrandes",false);
+        toggle("✋ Una mano (controles abajo, más juntos)","unaMano",false);
+        toggle("◐ Alto contraste en botones","altoContraste",false);
+        toggle("🔊 Descripciones para lector de pantalla en menús","lectorPantalla",true);
+    }
+    private void raSection(){
+        title("🏆 RetroAchievements",19);
+        text("Consulta tu perfil con tu usuario y clave API gratuita de retroachievements.org. Desbloquear logros dentro del juego aún no: el núcleo libretro usado no trae rcheevos; no te lo vendo como hecho.");
+        EditText user=input("Usuario RetroAchievements",prefs.texto("raUser",""),false);
+        EditText key=input("Clave API RetroAchievements",prefs.texto("raKey",""),false);key.setInputType(0x81);
+        button("🏆 Consultar mi perfil",v->{
+            prefs.set("raUser",user.getText().toString().trim());prefs.set("raKey",key.getText().toString().trim());
+            if(user.getText().toString().trim().isEmpty()||key.getText().toString().trim().isEmpty()){toast("Pon usuario y clave API");return;}
+            status.setText("Consultando RetroAchievements…");
+            new Thread(()->{try{
+                String u=URLEncoder.encode(user.getText().toString().trim(),"UTF-8");
+                String k=URLEncoder.encode(key.getText().toString().trim(),"UTF-8");
+                URL url=new URL("https://retroachievements.org/API/API_GetUserSummary.php?z="+u+"&y="+k+"&u="+u+"&g=0&a=0");
+                HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setConnectTimeout(15000);c.setReadTimeout(20000);
+                String body=new String(readAll(c.getInputStream()),StandardCharsets.UTF_8);
+                runOnUiThread(()->status.setText("🏆 Perfil RA: "+body.substring(0,Math.min(600,body.length()))));
+            }catch(Exception e){runOnUiThread(()->status.setText("❌ RetroAchievements: "+e.getMessage()));}}).start();
+        });
+    }
+    private void limitsSection(){
+        title("ℹ Límites honestos de esta ronda",19);
+        text("• Link 3-4 jugadores: el puente lockstep actual une 2 instancias; 3-4 exige reescribir el multijugador nativo y probarlo con 3-4 teléfonos. Sigue link 2 mismo teléfono/WiFi/Bluetooth.\n"
+            +"• Game Boy Printer, e-Reader y Lua: no expuestos por el núcleo libretro usado; haría falta núcleo mGBA directo.\n"
+            +"• RTC: sigue la hora del teléfono, sin ajuste manual en este núcleo.\n"
+            +"• RetroAchievements: perfil sí, desbloqueo en juego no todavía.\n"
+            +"• SMB directo: por carpeta del sistema; WebDAV y compartir/Sender directos sí.");
+    }
+
+    @Override protected void onActivityResult(int req,int res,Intent data){
+        super.onActivityResult(req,res,data);
+        if(res!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=data.getData();
+        if(req==REQ_GUIDE&&romFile!=null){
+            new Thread(()->{try{String s=new String(readAll(getContentResolver().openInputStream(uri)),StandardCharsets.UTF_8);writeText(noteFile(),s);runOnUiThread(()->{toast("Guía importada offline");build();});}catch(Exception e){runOnUiThread(()->toast("No se pudo importar guía"));}}).start();
+        } else if(req==REQ_PATCH&&romFile!=null){
+            String name=queryName(uri);
+            new Thread(()->{try{
+                byte[] rom=readAll(new FileInputStream(romFile));byte[] patch=readAll(getContentResolver().openInputStream(uri));
+                byte[] out=applyPatch(rom,patch,name);
+                String outName=base(romFile)+" (parcheado)"+ext(romFile);File dst=new File(romDir,outName);int i=2;while(dst.exists())dst=new File(romDir,base(romFile)+" (parcheado "+(i++)+")"+ext(romFile));
+                try(FileOutputStream o=new FileOutputStream(dst)){o.write(out);}
+                File finalDst=dst;runOnUiThread(()->toast("ROM parcheada creada: "+finalDst.getName()));
+            }catch(Exception e){runOnUiThread(()->toast("Parche no aplicado: "+e.getMessage()));}}).start();
+        } else if(req==REQ_SYNC_FOLDER){
+            try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);}catch(Exception ignored){}
+            new AlertDialog.Builder(this).setTitle("Carpeta de sincronización").setItems(new String[]{"⬆ Subir respaldo a la carpeta","⬇ Bajar respaldo de la carpeta"},(d,w)->syncFolder(uri,w==0)).show();
+        }
+    }
+    private void syncFolder(Uri tree,boolean upload){
+        status.setText(upload?"Subiendo a carpeta…":"Bajando de carpeta…");
+        new Thread(()->{try{
+            android.provider.DocumentsContract.getTreeDocumentId(tree);
+            Uri docUri=android.provider.DocumentsContract.buildDocumentUriUsingTree(tree,android.provider.DocumentsContract.getTreeDocumentId(tree));
+            if(upload){
+                File zip=makeBackupZip();
+                Uri created=null;
+                // Buscar existente
+                Uri children=android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree,android.provider.DocumentsContract.getTreeDocumentId(tree));
+                try(android.database.Cursor cur=getContentResolver().query(children,new String[]{android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
+                    while(cur!=null&&cur.moveToNext())if("orange-gba-respaldo.zip".equals(cur.getString(1)))created=android.provider.DocumentsContract.buildDocumentUriUsingTree(tree,cur.getString(0));
+                }
+                if(created==null)created=android.provider.DocumentsContract.createDocument(getContentResolver(),docUri,"application/zip","orange-gba-respaldo.zip");
+                try(OutputStream o=getContentResolver().openOutputStream(created,"wt");InputStream in=new FileInputStream(zip)){copy(in,o);}
+            }else{
+                Uri found=null;Uri children=android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree,android.provider.DocumentsContract.getTreeDocumentId(tree));
+                try(android.database.Cursor cur=getContentResolver().query(children,new String[]{android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)){
+                    while(cur!=null&&cur.moveToNext())if("orange-gba-respaldo.zip".equals(cur.getString(1)))found=android.provider.DocumentsContract.buildDocumentUriUsingTree(tree,cur.getString(0));
+                }
+                if(found==null)throw new Exception("no hay orange-gba-respaldo.zip en la carpeta");
+                File tmp=new File(getCacheDir(),"carpeta-bajada.zip");try(InputStream in=getContentResolver().openInputStream(found);FileOutputStream o=new FileOutputStream(tmp)){copy(in,o);}
+                restoreBackupZip(tmp);
+            }
+            runOnUiThread(()->status.setText(upload?"✅ Respaldo subido a la carpeta":"✅ Respaldo bajado de la carpeta"));
+        }catch(Exception e){runOnUiThread(()->status.setText("❌ Carpeta: "+e.getMessage()));}}).start();
+    }
+    private String queryName(Uri uri){try(android.database.Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())return c.getString(0);}catch(Exception ignored){}return "parche";}
+    static byte[] readAll(InputStream in)throws Exception{ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] buf=new byte[65536];int n;while((n=in.read(buf))>0)o.write(buf,0,n);in.close();return o.toByteArray();}
+    static void copy(InputStream in,OutputStream out)throws Exception{byte[] buf=new byte[65536];int n;while((n=in.read(buf))>0)out.write(buf,0,n);}
+
+    // ---------- Parches IPS / UPS / BPS ----------
+    static byte[] applyPatch(byte[] rom,byte[] patch,String name)throws Exception{
+        String lower=name==null?"":name.toLowerCase(Locale.ROOT);
+        if(lower.endsWith(".ips")||startsWith(patch,"PATCH"))return applyIps(rom,patch);
+        if(lower.endsWith(".ups")||startsWith(patch,"UPS1"))return applyUps(rom,patch);
+        if(lower.endsWith(".bps")||startsWith(patch,"BPS1"))return applyBps(rom,patch);
+        throw new Exception("formato no reconocido (IPS/UPS/BPS)");
+    }
+    private static boolean startsWith(byte[] d,String s){if(d.length<s.length())return false;for(int i=0;i<s.length();i++)if(d[i]!=(byte)s.charAt(i))return false;return true;}
+    private static byte[] applyIps(byte[] rom,byte[] p)throws Exception{
+        if(!startsWith(p,"PATCH"))throw new Exception("IPS inválido");
+        byte[] out=Arrays.copyOf(rom,rom.length);int pos=5;
+        while(pos+3<=p.length){
+            if(pos+3<=p.length&&p[pos]=='E'&&p[pos+1]=='O'&&p[pos+2]=='F'){pos+=3;break;}
+            int off=((p[pos]&0xFF)<<16)|((p[pos+1]&0xFF)<<8)|(p[pos+2]&0xFF);pos+=3;
+            if(pos+2>p.length)break;int size=((p[pos]&0xFF)<<8)|(p[pos+1]&0xFF);pos+=2;
+            if(size==0){if(pos+3>p.length)break;int rle=((p[pos]&0xFF)<<8)|(p[pos+1]&0xFF);byte val=p[pos+2];pos+=3;out=ensure(out,off+rle);Arrays.fill(out,off,off+rle,val);}
+            else{out=ensure(out,off+size);System.arraycopy(p,pos,out,off,size);pos+=size;}
+        }
+        if(pos+3<=p.length){int trunc=((p[pos]&0xFF)<<16)|((p[pos+1]&0xFF)<<8)|(p[pos+2]&0xFF);if(trunc>0&&trunc<out.length)out=Arrays.copyOf(out,trunc);}
+        return out;
+    }
+    private static byte[] ensure(byte[] a,int n){return n<=a.length?a:Arrays.copyOf(a,n);}
+    private static class Varint{int pos;long read(byte[] p){long v=0;int shift=0;while(pos<p.length){int b=p[pos++]&0xFF;v+=(long)(b&0x7F)<<shift;if((b&0x80)!=0)return v;shift+=7;v+=1L<<shift;}return v;}}
+    private static long crc32(byte[] d,int off,int len){CRC32 c=new CRC32();c.update(d,off,len);return c.getValue();}
+    private static long le32(byte[] d,int off){return (d[off]&0xFFL)|((d[off+1]&0xFFL)<<8)|((d[off+2]&0xFFL)<<16)|((d[off+3]&0xFFL)<<24);}
+    private static byte[] applyUps(byte[] rom,byte[] p)throws Exception{
+        if(!startsWith(p,"UPS1")||p.length<18)throw new Exception("UPS inválido");
+        Varint v=new Varint();v.pos=4;long inSize=v.read(p);long outSize=v.read(p);
+        if(inSize!=rom.length)throw new Exception("UPS es para otra ROM (tamaño "+inSize+" ≠ "+rom.length+")");
+        byte[] out=Arrays.copyOf(rom,(int)outSize);int outPos=0;int end=p.length-12;
+        while(v.pos<end){long skip=v.read(p);outPos+=(int)skip;while(v.pos<end){int b=p[v.pos++]&0xFF;if(b==0){outPos++;break;}if(outPos<out.length)out[outPos]=(byte)((outPos<rom.length?rom[outPos]:0)^b);outPos++;}}
+        if(crc32(rom,0,rom.length)!=le32(p,p.length-12))throw new Exception("UPS: CRC de ROM no coincide");
+        if(crc32(out,0,out.length)!=le32(p,p.length-8))throw new Exception("UPS: CRC de salida no coincide");
+        return out;
+    }
+    private static byte[] applyBps(byte[] rom,byte[] p)throws Exception{
+        if(!startsWith(p,"BPS1")||p.length<16)throw new Exception("BPS inválido");
+        Varint v=new Varint();v.pos=4;long inSize=v.read(p);long outSize=v.read(p);long meta=v.read(p);v.pos+=(int)meta;
+        if(inSize!=rom.length)throw new Exception("BPS es para otra ROM (tamaño "+inSize+" ≠ "+rom.length+")");
+        byte[] out=new byte[(int)outSize];int outPos=0;int srcRel=0,tgtRel=0;int end=p.length-12;
+        while(v.pos<end&&outPos<out.length){
+            long cmd=v.read(p);int action=(int)(cmd&3);int len=(int)(cmd>>2)+1;
+            if(action==0){for(int i=0;i<len&&outPos<out.length;i++){out[outPos]=rom[outPos];outPos++;}}
+            else if(action==1){for(int i=0;i<len&&outPos<out.length;i++)out[outPos++]=p[v.pos++];}
+            else if(action==2){long d=v.read(p);srcRel+=((d&1)!=0?-1:1)*(int)(d>>1);for(int i=0;i<len&&outPos<out.length;i++)out[outPos++]=rom[srcRel++];}
+            else{long d=v.read(p);tgtRel+=((d&1)!=0?-1:1)*(int)(d>>1);for(int i=0;i<len&&outPos<out.length;i++)out[outPos++]=out[tgtRel++];}
+        }
+        if(crc32(rom,0,rom.length)!=le32(p,p.length-12))throw new Exception("BPS: CRC de ROM no coincide");
+        if(crc32(out,0,out.length)!=le32(p,p.length-8))throw new Exception("BPS: CRC de salida no coincide");
+        return out;
+    }
+}

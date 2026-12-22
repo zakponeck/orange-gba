@@ -89,6 +89,7 @@ public class EmulatorActivity extends Activity {
     private long sessionStartMs = System.currentTimeMillis();
     private volatile boolean coreReady = false;
     private volatile boolean recording = false;
+    private volatile boolean recordingMp4 = false;
     private final java.util.List<Bitmap> recordFrames = new java.util.ArrayList<>();
     private long lastRecordMs = 0;
 
@@ -137,6 +138,20 @@ public class EmulatorActivity extends Activity {
             private final Paint linePaint = new Paint();
             @Override protected void onDraw(Canvas canvas) {
                 int filter = prefs.filtroPantalla();
+                if (filter >= 6) {
+                    // Shaders segunda ronda: CRT suave / LCD rejilla / scanlines
+                    int step = Math.max(3, dp(filter == 7 ? 2 : 3));
+                    linePaint.setColor(filter == 8 ? 0x44000000 : 0x2A000000);
+                    for (int y = 0; y < getHeight(); y += step) canvas.drawRect(0, y, getWidth(), y + 1, linePaint);
+                    if (filter == 7) {
+                        linePaint.setColor(0x1E000000);
+                        for (int x = 0; x < getWidth(); x += step) canvas.drawRect(x, 0, x + 1, getHeight(), linePaint);
+                    }
+                    if (filter == 6) {
+                        linePaint.setColor(0x14000000);
+                        for (int x = 0; x < getWidth(); x += step * 2) canvas.drawRect(x, 0, x + 1, getHeight(), linePaint);
+                    }
+                }
                 if (filter == 2 || filter == 3) {
                     linePaint.setColor(filter == 2 ? 0x22000000 : 0x33000000);
                     int step = Math.max(3, dp(filter == 2 ? 2 : 3));
@@ -662,6 +677,11 @@ public class EmulatorActivity extends Activity {
         paint.setTextAlign(Paint.Align.LEFT);
     }
 
+    private float integerScale(float scale) {
+        if (!prefs.opcion("escaladoEntero", false)) return scale;
+        return Math.max(1f, (float) Math.floor(scale));
+    }
+
     private float horizontalSideWidth(int w) {
         return Math.max(dp(92), Math.min(dp(210), w * 0.20f));
     }
@@ -674,7 +694,7 @@ public class EmulatorActivity extends Activity {
         if (prefs.escalaPantalla() != 0 || frameW <= 0 || frameH <= 0) {
             dw = availW; dh = availH;
         } else {
-            float scale = Math.min(availW / frameW, availH / frameH);
+            float scale = integerScale(Math.min(availW / frameW, availH / frameH));
             dw = frameW * scale; dh = frameH * scale;
         }
         float left = (w - dw) / 2f;
@@ -704,13 +724,13 @@ public class EmulatorActivity extends Activity {
         if (isVertical()) {
             float maxW = w - dp(36);
             float maxH = Math.max(dp(120), h * 0.42f - dp(54));
-            float scale = Math.min(maxW / Math.max(1, frameW), maxH / Math.max(1, frameH));
+            float scale = integerScale(Math.min(maxW / Math.max(1, frameW), maxH / Math.max(1, frameH)));
             float gameW = frameW * scale, gameH = frameH * scale;
             return new RectF((w - gameW) / 2f, dp(54), (w + gameW) / 2f, dp(54) + gameH);
         }
         if (prefs.carcasaHorizontal() < Prefs.CARCASAS_HORIZONTAL.length - 1) return horizontalGameRect(w, h);
         if (prefs.escalaPantalla() != 0 || frameW <= 0 || frameH <= 0) return new RectF(0, 0, w, h);
-        float scale = Math.min(w / (float) frameW, h / (float) frameH);
+        float scale = integerScale(Math.min(w / (float) frameW, h / (float) frameH));
         float dw = frameW * scale, dh = frameH * scale;
         return new RectF((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f);
     }
@@ -719,9 +739,9 @@ public class EmulatorActivity extends Activity {
         if (screen == null) return;
         int filter = prefs.filtroPantalla();
         applyScaleType();
-        if (filter == 4) {
+        if (filter == 4 || filter == 9) {
             ColorMatrix matrix = new ColorMatrix();
-            matrix.setSaturation(1.35f);
+            matrix.setSaturation(filter == 9 ? 1.55f : 1.35f);
             screen.setColorFilter(new ColorMatrixColorFilter(matrix));
         } else screen.setColorFilter(null);
         // Píxel perfecto: sin suavizado al escalar. Suave: con suavizado.
@@ -814,8 +834,16 @@ public class EmulatorActivity extends Activity {
     private void toggleRecording(boolean wasPaused) {
         if (recording) { finishRecording(); paused = wasPaused; return; }
         synchronized (recordFrames) { recordFrames.clear(); }
-        recording = true; lastRecordMs = 0;
+        recording = true; recordingMp4 = false; lastRecordMs = 0;
         toast("Grabando GIF (máx. 10 s); abre ☰ para detener");
+        paused = false;
+    }
+
+    private void toggleRecordingMp4(boolean wasPaused) {
+        if (recording) { finishRecording(); paused = wasPaused; return; }
+        synchronized (recordFrames) { recordFrames.clear(); }
+        recording = true; recordingMp4 = true; lastRecordMs = 0;
+        toast("Grabando MP4 (máx. 10 s); abre ☰ para detener");
         paused = false;
     }
 
@@ -831,9 +859,33 @@ public class EmulatorActivity extends Activity {
             for (Bitmap f : frames) f.recycle();
             toast("Grabación muy corta"); return;
         }
+        boolean mp4 = recordingMp4; recordingMp4 = false;
         new Thread(() -> {
             boolean ok = false;
             try {
+                if (mp4) {
+                    File tmp = new File(getCacheDir(), "OrangeGBA-" + System.currentTimeMillis() + ".mp4");
+                    ok = Mp4Encoder.encode(frames, 10, tmp);
+                    if (ok && Build.VERSION.SDK_INT >= 29) {
+                        ContentValues values = new ContentValues();
+                        values.put(MediaStore.Video.Media.DISPLAY_NAME, tmp.getName());
+                        values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+                        values.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/OrangeGBA");
+                        Uri uri = getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
+                        ok = false;
+                        if (uri != null) try (OutputStream out = getContentResolver().openOutputStream(uri);
+                                FileInputStream in = new FileInputStream(tmp)) {
+                            byte[] buf = new byte[65536]; int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                            ok = true;
+                        }
+                    }
+                    tmp.delete();
+                    for (Bitmap f : frames) f.recycle();
+                    boolean doneMp4 = ok;
+                    runOnUiThread(() -> toast(doneMp4 ? "MP4 guardado en Películas/OrangeGBA" : "No se pudo guardar el MP4"));
+                    return;
+                }
                 java.io.ByteArrayOutputStream gif = new java.io.ByteArrayOutputStream();
                 GifEncoder.encode(frames, 100, gif);
                 String name = "OrangeGBA-" + System.currentTimeMillis() + ".gif";
@@ -995,6 +1047,8 @@ public class EmulatorActivity extends Activity {
                 "🧭 Sensores inclinación/giroscopio/luz: " + (prefs.sensores() ? "Activados" : "Desactivados"),
                 "📷 Imagen para Game Boy Camera",
                 "🎮 Remapear mando Bluetooth/USB",
+                recording ? "⏹ Detener grabación MP4" : "🎬 Grabar MP4 corto",
+                "🧩 Segunda ronda (notas/contador/etiquetas/sync)",
                 "🚪 Salir (guarda partida y estado)"};
         new AlertDialog.Builder(this)
                 .setTitle(romFile.getName())
@@ -1148,7 +1202,15 @@ public class EmulatorActivity extends Activity {
                             paused = wasPaused; break;
                         }
                         case 25: showGamepadRemap(wasPaused); break;
-                        case 26: finish(); break;
+                        case 26: toggleRecordingMp4(wasPaused); break;
+                        case 27: {
+                            persistSave(); saveAutoState();
+                            Intent ex = new Intent(this, ExtrasActivity.class);
+                            ex.putExtra("rom", romFile.getAbsolutePath());
+                            startActivity(ex);
+                            paused = wasPaused; break;
+                        }
+                        case 28: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
@@ -1489,6 +1551,7 @@ public class EmulatorActivity extends Activity {
         boolean editMode = false;
         private int dragIndex = -1;
         private float pinchStartDist = 0, pinchStartScale = 1f;
+        private long lastTapMs = 0; private float gestureDownY = 0; private long gestureDownMs = 0;
 
         ControlsView(Context c) {
             super(c);
@@ -1580,18 +1643,31 @@ public class EmulatorActivity extends Activity {
         }
 
         private float radius(Btn b) {
-            return dp(b.r) * prefs.tamanoBotones() / 100f * b.scale;
+            float mult = prefs.opcion("botonesGrandes", false) ? 1.35f : 1f;
+            return dp(b.r) * prefs.tamanoBotones() / 100f * b.scale * mult;
+        }
+
+        private float drawX(Btn b) {
+            float fx = b.fx;
+            if (prefs.opcion("unaMano", false) && !editMode) fx = 0.5f + (fx - 0.5f) * 0.72f;
+            return fx * getWidth();
+        }
+        private float drawY(Btn b) {
+            float fy = b.fy;
+            if (prefs.opcion("unaMano", false) && !editMode && fy > 0.4f) fy = Math.min(0.96f, fy + 0.04f);
+            return fy * getHeight();
         }
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             int style = prefs.estiloBoton();
-            int alpha = (int) (255 * prefs.opacidad() / 100f);
+            int alpha = prefs.opcion("altoContraste", false) ? 255
+                    : (int) (255 * prefs.opacidad() / 100f);
             int accent = Prefs.TEMA_ACENTO[prefs.tema()];
             for (int i = 0; i < btns.length; i++) {
                 if (!visible(i)) continue;
                 Btn b = btns[i];
-                float cx = b.fx * getWidth(), cy = b.fy * getHeight(), r = radius(b);
+                float cx = drawX(b), cy = drawY(b), r = radius(b);
                 RectF rect = drawRect;
                 rect.set(cx - r * (b.rect ? 1.5f : 1), cy - r * 0.75f,
                         cx + r * (b.rect ? 1.5f : 1), cy + r * 0.75f);
@@ -1675,6 +1751,34 @@ public class EmulatorActivity extends Activity {
 
         @Override public boolean onTouchEvent(MotionEvent e) {
             int action = e.getActionMasked();
+            if (!editMode && prefs.opcion("gestos", true) && e.getPointerCount() == 1) {
+                if (action == MotionEvent.ACTION_DOWN) {
+                    gestureDownY = e.getY(); gestureDownMs = System.currentTimeMillis();
+                    // Doble toque arriba al centro: pausa/continuar
+                    if (e.getY() < getHeight() * 0.22f
+                            && e.getX() > getWidth() * 0.35f && e.getX() < getWidth() * 0.65f) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastTapMs < 350) {
+                            paused = !paused;
+                            toast(paused ? "⏸ Pausa (doble toque)" : "▶ Continuar");
+                            lastTapMs = 0;
+                            releaseAll();
+                            return true;
+                        }
+                        lastTapMs = now;
+                    }
+                } else if (action == MotionEvent.ACTION_UP) {
+                    // Deslizar hacia arriba desde abajo: guardado rápido automático
+                    if (gestureDownY > getHeight() * 0.75f
+                            && gestureDownY - e.getY() > dp(110)
+                            && System.currentTimeMillis() - gestureDownMs < 600) {
+                        saveAutoState(); persistSave();
+                        toast("💾 Guardado rápido automático");
+                        releaseAll();
+                        return true;
+                    }
+                }
+            }
             if (editMode) {
                 float x = e.getX(), y = e.getY();
                 if (action == MotionEvent.ACTION_DOWN) {
@@ -1722,7 +1826,7 @@ public class EmulatorActivity extends Activity {
                     for (int i = 0; i < btns.length; i++) {
                         if (!visible(i)) continue;
                         Btn b = btns[i];
-                        float cx = b.fx * getWidth(), cy = b.fy * getHeight(), r = radius(b);
+                        float cx = drawX(b), cy = drawY(b), r = radius(b);
                         float dx = x - cx, dy = y - cy;
                         float hitR = r * (b.rect ? 1.6f : 1.25f);
                         if (dx * dx + dy * dy <= hitR * hitR) now[i] = true;

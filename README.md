@@ -281,3 +281,16 @@ modificar su autoría, bajo su licencia MPL-2.0 (ver `docs/LICENCIAS.md`).
 - Límites honestos: Game Boy Printer, e-Reader, Lua y RetroAchievements no
   están expuestos por el núcleo libretro usado; el RTC sigue la hora del
   teléfono sin ajuste manual. Logros locales ya existían en la biblioteca.
+
+## Novedades 1.16 (segunda ronda)
+
+- **Segunda ronda visible** en biblioteca (🧩), manteniendo presionado un juego y en el menú ☰ del juego.
+- **Etiquetas** por juego con filtro 🏷 en biblioteca; **duplicados exactos** por SHA-256 con borrado de copias repetidas.
+- **Parches IPS/UPS/BPS**: aplicar a una ROM crea una ROM nueva «(parcheado)», con validación CRC en UPS/BPS; la original no se toca.
+- **Notas/guía offline** por juego con importación .txt, **contador de encuentros** y **temporizador**.
+- **Editor de partida .sav** por desplazamiento/valor hex con respaldo fechado antes de escribir.
+- **Sincronización**: WebDAV subir/bajar respaldo ZIP (partidas/estados/carátulas/notas), carpeta del sistema para Drive/SMB/SD y compartir respaldo (Sender/otra app).
+- **Skins** GBA clásica / SP / Micro / Orange, **shaders** CRT suave, LCD rejilla, scanlines y saturado cine, **escalado entero**, **grabación MP4** corta además de GIF.
+- **Gestos**: doble toque arriba pausa/continúa; deslizar hacia arriba guarda rápido. **Perfiles de mando** Estándar/ShanWan Mini/Terios TX3/Xbox/PlayStation.
+- **Accesibilidad**: botones grandes, una mano y alto contraste.
+- **RetroAchievements**: consulta de perfil con usuario/clave API. Límites honestos en la propia pantalla: link 3-4, Printer/e-Reader/Lua, RTC manual y desbloqueo RA en juego no están en el núcleo libretro usado.
