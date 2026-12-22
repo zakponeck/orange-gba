@@ -58,6 +58,9 @@ public class MainActivity extends Activity {
     private TextView empty;
     private TextView subtitle;
     private Button emptyAdd;
+    private Button emptyScan;
+    private TextView scanStatus;
+    private android.widget.ProgressBar scanProgress;
     private boolean autoScanDone = false;
     private volatile boolean coversGenerating = false;
     private final java.util.concurrent.atomic.AtomicBoolean scanning =
@@ -68,13 +71,13 @@ public class MainActivity extends Activity {
     private String searchQuery = "";
     /** Carátulas fuera del hilo UI: decodificar PNG al desplazar causaba tirones. */
     private final java.util.concurrent.ExecutorService coverExec =
-            java.util.concurrent.Executors.newFixedThreadPool(2);
+            java.util.concurrent.Executors.newFixedThreadPool(4);
     /** Celdas esperando cada carátula: si dos celdas piden la misma, ambas la reciben. */
     private final java.util.Map<String, java.util.List<ImageView>> coversWaiting =
             java.util.Collections.synchronizedMap(new java.util.HashMap<>());
     /** Caché de carátulas: sin ella cada celda decodificaba el PNG al desplazar. */
     private final android.util.LruCache<String, Bitmap> coverCache =
-            new android.util.LruCache<String, Bitmap>(8 * 1024 * 1024) {
+            new android.util.LruCache<String, Bitmap>(16 * 1024 * 1024) {
                 @Override protected int sizeOf(String key, Bitmap bmp) {
                     return bmp.getByteCount();
                 }
@@ -122,6 +125,7 @@ public class MainActivity extends Activity {
             return;
         }
         lastScanError = "";
+        updateScanUi();
         if (manual) Toast.makeText(this, "🔎 Escaneando ROMs del teléfono, SD y carpetas…",
                 Toast.LENGTH_LONG).show();
         new Thread(() -> {
@@ -139,7 +143,7 @@ public class MainActivity extends Activity {
                     lastScanError = "Sin acceso a todos los archivos ni carpeta elegida: "
                             + "toca «Escanear sistema» y concede el permiso, o elige una carpeta.";
                 }
-            } finally { scanning.set(false); }
+            } finally { scanning.set(false); postUi(this::updateScanUi); }
             int[] fc = counts;
             postUi(() -> {
                 refresh();
@@ -232,6 +236,200 @@ public class MainActivity extends Activity {
     private int acento() { return Prefs.TEMA_ACENTO[prefs.tema()]; }
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
+
+    private void updateScanUi() {
+        boolean active = scanning.get();
+        if (scanStatus != null) scanStatus.setVisibility(active ? View.VISIBLE : View.GONE);
+        if (scanProgress != null) scanProgress.setVisibility(active ? View.VISIBLE : View.GONE);
+    }
+
+    private String systemLabel(File rom) {
+        String n = rom.getName().toLowerCase(java.util.Locale.ROOT);
+        if (n.endsWith(".gba")) return "GBA";
+        if (n.endsWith(".gbc")) return "GBC";
+        if (n.endsWith(".sgb")) return "SGB";
+        if (n.endsWith(".gb")) return "GB";
+        return "ROM";
+    }
+
+    private int stateCount(File rom) {
+        File states = new File(getFilesDir(), "states");
+        int count = 0;
+        for (int slot = 1; slot <= 10; slot++)
+            if (new File(states, rom.getName() + ".state" + slot).exists()) count++;
+        return count;
+    }
+
+    private boolean hasSav(File rom) {
+        return new File(new File(getFilesDir(), "saves"), rom.getName() + ".sav").exists();
+    }
+
+    private String formatPlayTime(long secs) {
+        if (secs <= 0) return "sin jugar";
+        if (secs < 60) return secs + " s jugados";
+        long mins = secs / 60;
+        if (mins < 60) return mins + " min jugados";
+        return (mins / 60) + " h " + (mins % 60) + " min jugados";
+    }
+
+    private String gameInfoLine(File rom) {
+        return systemLabel(rom) + " · " + formatPlayTime(prefs.segundos(rom.getName()))
+                + " · " + stateCount(rom) + "/10 estados"
+                + (hasSav(rom) ? " · partida .sav ✓" : "");
+    }
+
+    private File mostRecentRom() {
+        File best = null; long bestTime = 0;
+        for (File f : romFilesSorted()) {
+            long t = prefs.ultimo(f.getName());
+            if (t > bestTime) { bestTime = t; best = f; }
+        }
+        return best;
+    }
+
+    private Button homeChip(String text, boolean selected, View.OnClickListener click) {
+        Button b = chip((selected ? "✓ " : "") + text);
+        if (selected) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.WHITE); bg.setCornerRadius(dp(20));
+            bg.setStroke(dp(2), acento());
+            b.setBackground(bg); b.setTextColor(0xFF1A120B);
+        }
+        b.setMinHeight(dp(52));
+        b.setOnClickListener(click);
+        return b;
+    }
+
+    /** Inicio claro: continuar, recientes/favoritos/todos, escanear, multijugador y ajustes. */
+    private View buildHomeSection() {
+        LinearLayout home = new LinearLayout(this);
+        home.setOrientation(LinearLayout.VERTICAL);
+        home.setPadding(dp(16), 0, dp(16), dp(8));
+        File recent = mostRecentRom();
+        if (recent != null) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(dp(14), dp(12), dp(8), dp(12));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0x33FFFFFF); bg.setCornerRadius(dp(18));
+            bg.setStroke(dp(1), acento());
+            card.setBackground(bg);
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView kicker = new TextView(this);
+            kicker.setText("▶ CONTINUAR JUGANDO");
+            kicker.setTextColor(acento()); kicker.setTextSize(13);
+            kicker.setTypeface(null, android.graphics.Typeface.BOLD);
+            texts.addView(kicker);
+            TextView name = new TextView(this);
+            name.setText(displayName(recent));
+            name.setTextColor(Color.WHITE); name.setTextSize(19);
+            name.setTypeface(null, android.graphics.Typeface.BOLD);
+            name.setMaxLines(2);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            texts.addView(name);
+            TextView info = new TextView(this);
+            info.setText(gameInfoLine(recent));
+            info.setTextColor(0xFFDDDDDD); info.setTextSize(14); info.setMaxLines(2);
+            texts.addView(info);
+            card.addView(texts, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            Button menu = chip("⋮");
+            menu.setContentDescription("Opciones de " + displayName(recent));
+            menu.setMinWidth(dp(52)); menu.setMinHeight(dp(52));
+            menu.setOnClickListener(v -> romMenu(recent));
+            card.addView(menu);
+            card.setMinimumHeight(dp(76));
+            card.setContentDescription("Continuar jugando " + displayName(recent));
+            card.setOnClickListener(v -> play(recent));
+            card.setOnLongClickListener(v -> { romMenu(recent); return true; });
+            home.addView(card);
+        }
+        LinearLayout quick = new LinearLayout(this);
+        quick.setOrientation(LinearLayout.HORIZONTAL);
+        quick.setPadding(0, dp(8), 0, 0);
+        int bib = prefs.biblioteca();
+        Button recientes = homeChip("🕘 Recientes", bib == 2, v -> { prefs.set("biblioteca", 2); buildUi(); });
+        Button favoritos = homeChip("★ Favoritos", bib == 1, v -> { prefs.set("biblioteca", 1); buildUi(); });
+        Button todos = homeChip("🎮 Todos", bib == 0, v -> { prefs.set("biblioteca", 0); buildUi(); });
+        Button escanear = homeChip("🔎 Escanear", false, v -> requestSystemScan());
+        Button multi = homeChip("🔗 Multijugador", false, v -> showMultiplayerMenu());
+        Button ajustes = homeChip("⚙ Ajustes", false, v -> showSettings());
+        Button[] buttons = {recientes, favoritos, todos, escanear, multi, ajustes};
+        for (int i = 0; i < buttons.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) lp.leftMargin = dp(8);
+            quick.addView(buttons[i], lp);
+        }
+        home.addView(scrollableRow(quick));
+        return home;
+    }
+
+    private void showMultiplayerMenu() {
+        new AlertDialog.Builder(this)
+                .setTitle("🔗 Multijugador")
+                .setItems(new String[]{"📱 Mismo teléfono (pantalla dividida)",
+                        "📶 WiFi · Crear partida (dos teléfonos)",
+                        "📶 WiFi · Unirse a partida",
+                        "🔵 Bluetooth · Crear partida",
+                        "🔵 Bluetooth · Unirse a partida",
+                        "🌐 Netplay con código de sala"}, (d, w) -> {
+                    if (w == 0) startMultiplayer();
+                    else if (w <= 2) startWifi(w == 1);
+                    else if (w <= 4) startBluetooth(w == 3);
+                    else startNetplayExtras();
+                }).show();
+    }
+
+    /** Búsqueda visible en pantalla, sin depender de un diálogo. */
+    private View buildSearchRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), 0, dp(16), dp(10));
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint("Buscar nombre, etiqueta, colección o sistema…");
+        input.setText(searchQuery);
+        input.setSingleLine(true);
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(0xFFAAAAAA);
+        input.setTextSize(16);
+        input.setMinHeight(dp(52));
+        input.setPadding(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x22FFFFFF); bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), 0x55FFFFFF);
+        input.setBackground(bg);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        Runnable apply = () -> {
+            searchQuery = input.getText().toString().trim();
+            buildUi();
+        };
+        input.setOnEditorActionListener((v, actionId, event) -> { apply.run(); return true; });
+        row.addView(input, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button go = chip(searchQuery.isEmpty() ? "🔎 Buscar" : "✕ Limpiar");
+        go.setMinHeight(dp(52));
+        go.setOnClickListener(v -> {
+            if (!searchQuery.isEmpty() && input.getText().toString().trim().equals(searchQuery)) {
+                searchQuery = ""; buildUi();
+            } else apply.run();
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(8);
+        row.addView(go, lp);
+        return row;
+    }
+
+    private String normalizeSearch(String text) {
+        String n = java.text.Normalizer.normalize(text == null ? "" : text,
+                java.text.Normalizer.Form.NFD);
+        return n.replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT);
+    }
+
     private void buildUi() {
         // Conservar posición al cambiar tema/vista/búsqueda (antes saltaba arriba).
         final int savedScroll = grid != null && grid.getVisibility() == View.VISIBLE
@@ -260,7 +458,7 @@ public class MainActivity extends Activity {
         title.setTextSize(24);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button settings = chip("⚙ Personalizar");
+        Button settings = chip("⚙ Ajustes");
         settings.setOnClickListener(v -> showSettings());
         header.addView(settings);
         root.addView(header);
@@ -269,6 +467,22 @@ public class MainActivity extends Activity {
         subtitle.setTextColor(0xFFBBBBBB); subtitle.setTextSize(13);
         subtitle.setPadding(dp(16), 0, dp(16), dp(10));
         root.addView(subtitle);
+        root.addView(buildHomeSection());
+        root.addView(buildSearchRow());
+        scanStatus = new TextView(this);
+        scanStatus.setText("🔎 Escaneando ROMs… puedes seguir usando la biblioteca.");
+        scanStatus.setTextColor(Color.WHITE); scanStatus.setTextSize(14);
+        scanStatus.setPadding(dp(16), dp(4), dp(16), dp(2));
+        root.addView(scanStatus);
+        scanProgress = new android.widget.ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        scanProgress.setIndeterminate(true);
+        scanProgress.setMinHeight(dp(8));
+        LinearLayout.LayoutParams scanLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scanLp.leftMargin = dp(16); scanLp.rightMargin = dp(16); scanLp.bottomMargin = dp(8);
+        root.addView(scanProgress, scanLp);
+        updateScanUi();
 
         // WiFi visible sin abrir menús: dos botones grandes bajo el título.
         LinearLayout wifiActions = new LinearLayout(this);
@@ -328,6 +542,22 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lpSort.leftMargin = dp(8);
         actions.addView(sort, lpSort);
+        String sistemaSel = prefs.texto("sistemaSel", "");
+        Button systemFilter = chip("🎮 " + (sistemaSel.isEmpty() ? "Sistema: todos" : sistemaSel));
+        systemFilter.setOnClickListener(v -> {
+            String[] opts = {"Todos los sistemas", "GBA", "GBC", "GB", "SGB"};
+            String cur = prefs.texto("sistemaSel", "");
+            int idx = 0;
+            for (int i = 1; i < opts.length; i++) if (opts[i].equals(cur)) idx = i;
+            choose("Filtrar por sistema", opts, idx, i -> {
+                prefs.set("sistemaSel", i == 0 ? "" : opts[i]);
+                buildUi();
+            });
+        });
+        LinearLayout.LayoutParams lpSystem = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpSystem.leftMargin = dp(8);
+        actions.addView(systemFilter, lpSystem);
         root.addView(scrollableRow(actions));
         LinearLayout actions2 = new LinearLayout(this);
         actions2.setOrientation(LinearLayout.HORIZONTAL);
@@ -374,20 +604,7 @@ public class MainActivity extends Activity {
         lp3.leftMargin = dp(8);
         actions2.addView(col, lp3);
         Button multi = chip("🔗 Multijugador");
-        multi.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setTitle("🔗 Multijugador")
-                .setItems(new String[]{"📱 Mismo teléfono (pantalla dividida)",
-                        "📶 WiFi · Crear partida (dos teléfonos)",
-                        "📶 WiFi · Unirse a partida",
-                        "🔵 Bluetooth · Crear partida",
-                        "🔵 Bluetooth · Unirse a partida",
-                        "🌐 Netplay con código de sala"}, (d, w) -> {
-                    if (w == 0) startMultiplayer();
-                    else if (w <= 2) startWifi(w == 1);
-                    else if (w <= 4) startBluetooth(w == 3);
-                    else startNetplayExtras();
-                })
-                .show());
+        multi.setOnClickListener(v -> showMultiplayerMenu());
         LinearLayout.LayoutParams lp5 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp5.leftMargin = dp(8);
@@ -427,9 +644,18 @@ public class MainActivity extends Activity {
         emptyLp.gravity = Gravity.CENTER_HORIZONTAL;
         emptyLp.bottomMargin = dp(24);
         root.addView(emptyAdd, emptyLp);
+        emptyScan = chip("🔎 Escanear sistema y SD");
+        emptyScan.setMinHeight(dp(52));
+        emptyScan.setOnClickListener(v -> requestSystemScan());
+        LinearLayout.LayoutParams emptyScanLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        emptyScanLp.gravity = Gravity.CENTER_HORIZONTAL;
+        emptyScanLp.bottomMargin = dp(24);
+        root.addView(emptyScan, emptyScanLp);
 
         grid = new GridView(this);
-        grid.setNumColumns(prefs.vista() == 2 ? 2 : 3);
+        if (prefs.vista() == 2) grid.setNumColumns(2);
+        else { grid.setNumColumns(GridView.AUTO_FIT); grid.setColumnWidth(dp(124)); }
         grid.setPadding(dp(10), 0, dp(10), dp(16));
         grid.setClipToPadding(false);
         grid.setHorizontalSpacing(dp(10)); grid.setVerticalSpacing(dp(12));
@@ -511,9 +737,12 @@ public class MainActivity extends Activity {
         totalRoms = files == null ? 0 : files.length;
         roms = files == null ? new ArrayList<>() : new ArrayList<>(Arrays.asList(files));
         if (!searchQuery.isEmpty()) {
-            String q = searchQuery.toLowerCase(java.util.Locale.ROOT);
-            roms.removeIf(f -> !displayName(f).toLowerCase(java.util.Locale.ROOT).contains(q));
+            String q = normalizeSearch(searchQuery);
+            roms.removeIf(f -> !normalizeSearch(displayName(f) + " " + systemLabel(f) + " "
+                    + prefs.etiquetas(f.getName()) + " " + prefs.coleccion(f.getName())).contains(q));
         }
+        String sistemaSel = prefs.texto("sistemaSel", "");
+        if (!sistemaSel.isEmpty()) roms.removeIf(f -> !sistemaSel.equals(systemLabel(f)));
         if (prefs.biblioteca() == 1) roms.removeIf(f -> !prefs.favorito(f.getName()));
         String colSel = prefs.texto("coleccionSel", "");
         if (!colSel.isEmpty()) roms.removeIf(f -> !colSel.equals(prefs.coleccion(f.getName())));
@@ -561,8 +790,11 @@ public class MainActivity extends Activity {
         if (subtitle != null) subtitle.setText(totalRoms == 0
                 ? "Emulador GBA/GB/GBC con núcleo mGBA · tus ROMs, tus carátulas, tus botones"
                 : totalRoms + (totalRoms == 1 ? " juego" : " juegos")
-                        + " en tu biblioteca · núcleo mGBA · mantén presionado un juego para opciones");
+                        + " en tu biblioteca · mostrando " + roms.size()
+                        + " · núcleo mGBA · toca ⋮ para opciones");
         if (emptyAdd != null) emptyAdd.setVisibility(roms.isEmpty() ? View.VISIBLE : View.GONE);
+        if (emptyScan != null) emptyScan.setVisibility(roms.isEmpty() ? View.VISIBLE : View.GONE);
+        updateScanUi();
         boolean isList = prefs.vista() == 1;
         if (grid != null) grid.setVisibility(isList || roms.isEmpty() ? View.GONE : View.VISIBLE);
         if (list != null) list.setVisibility(isList && !roms.isEmpty() ? View.VISIBLE : View.GONE);
@@ -701,7 +933,7 @@ public class MainActivity extends Activity {
         @Override public Object getItem(int i) { return roms.get(i); }
         @Override public long getItemId(int i) { return i; }
         private class Holder {
-            LinearLayout cell; ImageView img; TextView label; boolean isList;
+            LinearLayout cell; ImageView img; TextView label; TextView info; Button menu; boolean isList;
         }
 
         @Override public View getView(int i, View convert, ViewGroup parent) {
@@ -724,14 +956,34 @@ public class MainActivity extends Activity {
                 holder.img = new ImageView(MainActivity.this);
                 holder.img.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 holder.cell.addView(holder.img);
+                LinearLayout texts = new LinearLayout(MainActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
                 holder.label = new TextView(MainActivity.this);
                 holder.label.setTextColor(Color.WHITE);
-                holder.label.setMaxLines(2);
+                holder.label.setTypeface(null, android.graphics.Typeface.BOLD);
+                holder.label.setMaxLines(isList ? 2 : 3);
                 holder.label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                holder.cell.addView(holder.label);
+                texts.addView(holder.label);
+                holder.info = new TextView(MainActivity.this);
+                holder.info.setTextColor(0xFFCCCCCC);
+                holder.info.setTextSize(isList ? 14 : 12);
+                holder.info.setMaxLines(3);
+                holder.info.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                texts.addView(holder.info);
+                holder.cell.addView(texts, new LinearLayout.LayoutParams(
+                        isList ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, isList ? 1 : 0));
+                holder.menu = chip("⋮");
+                holder.menu.setTextSize(20);
+                holder.menu.setMinWidth(dp(52)); holder.menu.setMinHeight(dp(52));
+                LinearLayout.LayoutParams menuLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (isList) menuLp.leftMargin = dp(6);
+                else menuLp.gravity = Gravity.END;
+                holder.cell.addView(holder.menu, menuLp);
                 holder.cell.setTag(holder);
             }
-            int cw = isList ? dp(52) : dp(prefs.vista() == 2 ? 150 : 100);
+            int cw = isList ? dp(72) : dp(prefs.vista() == 2 ? 160 : 112);
             int ch = isList ? dp(52) : (int) (cw * 1.25f);
             holder.img.setLayoutParams(new LinearLayout.LayoutParams(cw, ch));
             int bw = Math.max(cw, 60), bh = Math.max(ch, 60);
@@ -751,16 +1003,15 @@ public class MainActivity extends Activity {
             holder.label.setText((prefs.favorito(rom.getName()) ? "★ " : "") + displayName(rom));
             holder.label.setTextSize(isList ? 16 : 13);
             holder.label.setGravity(isList ? Gravity.START : Gravity.CENTER);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    isList ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, isList ? 1 : 0);
-            if (isList) lp.leftMargin = dp(12); else lp.topMargin = dp(6);
-            holder.label.setLayoutParams(lp);
+            holder.info.setText(gameInfoLine(rom));
+            holder.info.setGravity(isList ? Gravity.START : Gravity.CENTER);
+            holder.menu.setContentDescription("Opciones de " + displayName(rom));
+            holder.menu.setOnClickListener(v -> romMenu(rom));
             holder.cell.setContentDescription(displayName(rom)
                     + (prefs.favorito(rom.getName()) ? ", favorito" : "")
                     + ". Toca para jugar, mantén presionado para opciones");
             holder.cell.setFocusable(true);
-            holder.cell.setMinimumHeight(dp(isList ? 68 : 48));
+            holder.cell.setMinimumHeight(dp(isList ? 84 : 48));
             holder.cell.setOnClickListener(v -> play(rom));
             holder.cell.setOnLongClickListener(v -> { romMenu(rom); return true; });
             return holder.cell;
@@ -942,7 +1193,14 @@ public class MainActivity extends Activity {
                                             "\nFavorito: " + (prefs.favorito(rom.getName()) ? "sí" : "no") +
                                             "\nColección: " + (prefs.coleccion(rom.getName()).isEmpty() ? "—" : prefs.coleccion(rom.getName())) +
                                             "\nEtiquetas: " + (prefs.etiquetas(rom.getName()).isEmpty() ? "—" : prefs.etiquetas(rom.getName())) +
-                                            "\nTiempo jugado: " + (prefs.segundos(rom.getName()) / 60) + " min")
+                                            "\nSistema: " + systemLabel(rom) +
+                                            "\nTiempo jugado: " + formatPlayTime(prefs.segundos(rom.getName())) +
+                                            "\nEstados guardados: " + stateCount(rom) + "/10" +
+                                            "\nPartida .sav: " + (hasSav(rom) ? "sí" : "no") +
+                                            "\nÚltimo jugado: " + (prefs.ultimo(rom.getName()) == 0 ? "nunca"
+                                                    : new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm",
+                                                            java.util.Locale.ROOT).format(
+                                                            new java.util.Date(prefs.ultimo(rom.getName())))))
                                     .setPositiveButton("Cerrar", null).show(); break;
                         case 8: renameRom(rom); break;
                         case 9: {
@@ -1798,14 +2056,14 @@ public class MainActivity extends Activity {
         });
 
         TextView about = new TextView(this);
-        about.setText("\nOrange GBA 1.18 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
+        about.setText("\nOrange GBA 1.19 · Creado por Brandon Alberto Mendoza Morales (zakponeck)\n" +
                 "Núcleo de emulación mGBA de Jeffrey Pfau (endrift) y colaboradores, licencia MPL-2.0.\n" +
                 "Código fuente del núcleo: github.com/libretro/mgba · Crédito completo a su creador.\n" +
                 "Interfaz y puente propios. Sin juegos incluidos.");
         about.setTextSize(13);
         box.addView(about);
 
-        new AlertDialog.Builder(this).setTitle("Personalizar").setView(scroll)
+        new AlertDialog.Builder(this).setTitle("⚙ Ajustes y personalizar").setView(scroll)
                 .setPositiveButton("Listo", null).show();
     }
 

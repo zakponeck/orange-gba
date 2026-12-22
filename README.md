@@ -23,6 +23,20 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.19
+
+- Inicio claro: tarjeta **Continuar jugando** con el último juego y accesos
+  visibles a Recientes, Favoritos, Todos, Escanear, Multijugador y Ajustes.
+- Biblioteca mejorada: búsqueda visible en pantalla (nombre, etiqueta,
+  colección o sistema, sin importar acentos), filtro por sistema
+  GBA/GBC/GB/SGB, etiquetas, colecciones, orden y vista cuadrícula/lista/
+  cuadrícula grande con portadas más grandes y columnas adaptativas.
+- Cada juego muestra sistema, tiempo jugado, estados guardados (x/10) y si
+  tiene partida `.sav`; botón **⋮** visible para opciones sin mantener
+  presionado.
+- Estado de escaneo visible con progreso, estados vacío con Agregar/Escanear
+  y botones de al menos 48 dp. Núcleo mGBA acreditado; sin juegos ni BIOS.
+
 ## Núcleo de emulación
 
 El núcleo es **mGBA** (proyecto de Jeffrey Pfau / endrift), usado como núcleo
