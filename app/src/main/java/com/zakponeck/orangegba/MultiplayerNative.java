@@ -27,4 +27,12 @@ public class MultiplayerNative {
     public static native void pushInput(int player, int frame, int mask);
     public static native int netFrame(int player);
     public static native int frameHash(int player, int frame);
+    // Cuarta ronda: link 1-4 (GBA hasta 4, GB hasta 2), modo 0 link, 1 Printer GB, 2 e-Reader GBA.
+    public static native int loadN(String[] roms, String[] saves, int mode);
+    public static native int printSeq();
+    public static native int copyPrint(byte[] out);
+    public static native void endPrint();
+    public static native boolean queueEReaderCard(byte[] data);
+    public static native byte[] scanEReaderImage(int[] argb, int width, int height, String outPath);
+    public static native int read32(int player, int address);
 }

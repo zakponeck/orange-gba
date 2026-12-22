@@ -20,3 +20,5 @@ usada por el puente es la interfaz pública documentada del proyecto libretro.
 - SLF4J API 2.0.17 — MIT (`assets/licenses/SLF4J-MIT.txt`).
 - Junrar 8.1.2 — licencia UnRAR (`assets/licenses/Junrar-UnRAR.txt`); se usa
   solo para extraer RAR, nunca para crear archivos RAR.
+
+- LuaJ 3.0.1 — licencia MIT (`assets/licenses/LuaJ-MIT.txt`); scripts Lua en caja de arena.

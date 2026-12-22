@@ -300,6 +300,12 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        // Nube automática WebDAV (si Brandon la activó, máx. 1 vez/hora)
+        new Thread(() -> {
+            String msg = CloudSync.autoUploadIfDue(this);
+            if (msg != null) runOnUiThread(() ->
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+        }).start();
         refresh();
         if (pendingSystemScan && hasAllFilesAccess()) {
             pendingSystemScan = false;
@@ -461,15 +467,21 @@ public class MainActivity extends Activity {
     private void showMultiplayerMenu() {
         new AlertDialog.Builder(this)
                 .setTitle("🔗 Multijugador")
-                .setItems(new String[]{"📱 Mismo teléfono (pantalla dividida)",
+                .setItems(new String[]{"📱 Mismo teléfono · 2 jugadores",
+                        "📱 Mismo teléfono · 3 jugadores (GBA)",
+                        "📱 Mismo teléfono · 4 jugadores (GBA)",
+                        "🖨 Game Boy Printer (juego GB/GBC)",
+                        "🃏 e-Reader (juego GBA)",
                         "📶 WiFi · Crear partida (dos teléfonos)",
                         "📶 WiFi · Unirse a partida",
                         "🔵 Bluetooth · Crear partida",
                         "🔵 Bluetooth · Unirse a partida",
                         "🌐 Netplay con código de sala"}, (d, w) -> {
-                    if (w == 0) startMultiplayer();
-                    else if (w <= 2) startWifi(w == 1);
-                    else if (w <= 4) startBluetooth(w == 3);
+                    if (w <= 2) startMultiplayerN(w + 2);
+                    else if (w == 3) startSingleMode(1);
+                    else if (w == 4) startSingleMode(2);
+                    else if (w <= 6) startWifi(w == 5);
+                    else if (w <= 8) startBluetooth(w == 7);
                     else startNetplayExtras();
                 }).show();
     }
@@ -1208,7 +1220,11 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         return files;
     }
 
-    private void startMultiplayer() {
+    private void startMultiplayerN(int players) {
+        pickGames(players, 0, new java.util.ArrayList<>());
+    }
+
+    private void pickGames(int players, int idx, java.util.List<String> chosen) {
         File[] files = romFilesSorted();
         if (files.length == 0) {
             Toast.makeText(this, "Primero agrega ROMs a la biblioteca", Toast.LENGTH_LONG).show();
@@ -1217,19 +1233,44 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         String[] names = new String[files.length];
         for (int i = 0; i < files.length; i++) names[i] = displayName(files[i]);
         new AlertDialog.Builder(this)
-                .setTitle("🔗 Multijugador local · elige juego del Jugador 1")
+                .setTitle("🔗 Elige juego del Jugador " + (idx + 1) + " de " + players)
                 .setItems(names, (d, w) -> {
-                    File rom1 = files[w];
-                    new AlertDialog.Builder(this)
-                            .setTitle("Elige juego del Jugador 2")
-                            .setItems(names, (dd, ww) -> {
-                                Intent i = new Intent(this, MultiplayerActivity.class);
-                                i.putExtra("rom1", rom1.getAbsolutePath());
-                                i.putExtra("rom2", files[ww].getAbsolutePath());
-                                startActivity(i);
-                            })
-                            .setNegativeButton("Cancelar", null)
-                            .show();
+                    chosen.add(files[w].getAbsolutePath());
+                    if (chosen.size() < players) pickGames(players, idx + 1, chosen);
+                    else {
+                        Intent i = new Intent(this, MultiplayerActivity.class);
+                        i.putExtra("roms", chosen.toArray(new String[0]));
+                        i.putExtra("mode", 0);
+                        startActivity(i);
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void startSingleMode(int mode) {
+        File[] files = romFilesSorted();
+        java.util.List<File> filtered = new java.util.ArrayList<>();
+        for (File f : files) {
+            String n = f.getName().toLowerCase(java.util.Locale.ROOT);
+            boolean gb = n.endsWith(".gb") || n.endsWith(".gbc") || n.endsWith(".sgb");
+            if (mode == 1 && gb) filtered.add(f);
+            if (mode == 2 && n.endsWith(".gba")) filtered.add(f);
+        }
+        if (filtered.isEmpty()) {
+            Toast.makeText(this, mode == 1 ? "Agrega un juego GB/GBC para Printer"
+                    : "Agrega un juego GBA para e-Reader", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] names = new String[filtered.size()];
+        for (int i = 0; i < filtered.size(); i++) names[i] = displayName(filtered.get(i));
+        new AlertDialog.Builder(this)
+                .setTitle(mode == 1 ? "🖨 Elige juego GB/GBC" : "🃏 Elige juego GBA e-Reader")
+                .setItems(names, (d, w) -> {
+                    Intent i = new Intent(this, MultiplayerActivity.class);
+                    i.putExtra("roms", new String[]{filtered.get(w).getAbsolutePath()});
+                    i.putExtra("mode", mode);
+                    startActivity(i);
                 })
                 .setNegativeButton("Cancelar", null)
                 .show();

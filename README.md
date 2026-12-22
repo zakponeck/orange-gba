@@ -23,6 +23,25 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.26 (cuarta ronda)
+
+- **Link 3-4 jugadores GBA** en el mismo teléfono (cuadrícula 2x2, guardados
+  .p2/.p3/.p4.sav, hasta 4 mandos). GB/GBC sigue máximo 2 por hardware.
+- **Game Boy Printer**: driver oficial de mGBA; imprimir desde el juego GB/GBC
+  guarda PNG en Imágenes/OrangeGBA.
+- **e-Reader GBA**: encola cartas .raw/.bin o escanea imagen de carta con el
+  escáner de mGBA (☰ → Escanear carta). Sin cartas incluidas.
+- **Scripts Lua** reales (LuaJ 3.0.1 MIT, Lua 5.2, caja de arena sin
+  archivos/internet): editor por juego en Tercera ronda y ejecución en el
+  juego ☰ controlando botones y leyendo RAM (`orange.press/tap/wait/peek`).
+- **OCR de pantalla**: captura ampliada a Google Lens/app OCR instalada y
+  traductor offline para pegar el texto. Sin modelo OCR interno.
+- **RetroAchievements en el juego**: identificación por hash, lista de logros
+  y vigilancia de memoria con aviso local de condiciones simples. No
+  desbloquea en el servidor RA (exige rcheevos en el núcleo).
+- **Nube automática**: subida WebDAV al abrir (máx. 1 vez/hora, activable),
+  guías OAuth Drive/Dropbox/OneDrive; directos requieren tu registro gratuito.
+
 ## Novedades 1.25
 
 - **Pulido**: los créditos en Ajustes muestran la versión real instalada

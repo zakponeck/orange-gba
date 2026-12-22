@@ -84,6 +84,7 @@ struct retro_variable { const char* key; const char* value; };
 #define RETRO_ENVIRONMENT_SET_VARIABLE 71
 #define RETRO_ENVIRONMENT_GET_THROTTLE_STATE 72
 #define RETRO_MEMORY_SAVE_RAM 0
+#define RETRO_MEMORY_SYSTEM_RAM 2
 
 typedef bool (*retro_environment_t)(unsigned, void*);
 typedef void (*retro_video_refresh_t)(const void*, unsigned, unsigned, size_t);
@@ -561,4 +562,21 @@ JNIEXPORT void JNICALL
 Java_com_zakponeck_orangegba_Native_resetCheats(JNIEnv* env, jclass clazz) {
     (void)env; (void)clazz;
     if (R.cheat_reset) R.cheat_reset();
+}
+
+/** Lee RAM del sistema (para Lua orange.peek y avisos RA locales). -1 si fuera de rango. */
+JNIEXPORT jint JNICALL
+Java_com_zakponeck_orangegba_Native_peekRam(JNIEnv* env, jclass clazz, jint offset) {
+    (void)env; (void)clazz;
+    if (!R.get_memory_size || !R.get_memory_data || offset < 0) return -1;
+    size_t size = R.get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
+    uint8_t* data = (uint8_t*) R.get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+    if (!size || !data || (size_t)offset >= size) return -1;
+    return data[offset];
+}
+JNIEXPORT jint JNICALL
+Java_com_zakponeck_orangegba_Native_ramSize(JNIEnv* env, jclass clazz) {
+    (void)env; (void)clazz;
+    if (!R.get_memory_size) return 0;
+    return (jint) R.get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
 }

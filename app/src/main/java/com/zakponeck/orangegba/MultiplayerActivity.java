@@ -34,11 +34,11 @@ import java.util.Map;
  * Jugador 1 usa su guardado normal; jugador 2, uno separado (.p2.sav).
  */
 public class MultiplayerActivity extends Activity {
-    private final ImageView[] screens = new ImageView[2];
-    private final Bitmap[] bitmaps = new Bitmap[2];
-    private final ByteBuffer[] buffers = new ByteBuffer[2];
-    private final int[] touchMask = new int[2];
-    private final int[] padMask = new int[2];
+    private final ImageView[] screens = new ImageView[4];
+    private final Bitmap[] bitmaps = new Bitmap[4];
+    private final ByteBuffer[] buffers = new ByteBuffer[4];
+    private final int[] touchMask = new int[4];
+    private final int[] padMask = new int[4];
     private final Map<Integer, Integer> padPlayer = new HashMap<>();
     private volatile boolean running = false;
     private volatile boolean paused = false;
@@ -50,26 +50,58 @@ public class MultiplayerActivity extends Activity {
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private AudioTrack audio;
     private volatile boolean uiPending = false;
+    private int count = 2;
+    private int mode = 0; // 0 link, 1 Printer GB, 2 e-Reader GBA
+    private int lastPrintSeq = 0;
+    private static final int REQ_CARD = 41;
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        String rom1 = getIntent().getStringExtra("rom1");
-        String rom2 = getIntent().getStringExtra("rom2");
-        if (rom1 == null || rom2 == null) { finish(); return; }
+        mode = getIntent().getIntExtra("mode", 0);
+        String[] roms = getIntent().getStringArrayExtra("roms");
+        if (roms == null) {
+            String rom1 = getIntent().getStringExtra("rom1");
+            String rom2 = getIntent().getStringExtra("rom2");
+            if (rom1 == null) { finish(); return; }
+            roms = rom2 == null ? new String[]{rom1} : new String[]{rom1, rom2};
+        }
+        count = Math.max(1, Math.min(4, roms.length));
+        final String[] romPaths = roms;
         File saveDir = new File(getFilesDir(), "saves"); saveDir.mkdirs();
-        String save1 = new File(saveDir, new File(rom1).getName() + ".sav").getAbsolutePath();
-        String save2 = new File(saveDir, new File(rom2).getName() + ".p2.sav").getAbsolutePath();
+        final String[] saves = new String[count];
+        for (int i = 0; i < count; i++)
+            saves[i] = new File(saveDir, new File(roms[i]).getName()
+                    + (i == 0 ? ".sav" : ".p" + (i + 1) + ".sav")).getAbsolutePath();
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF120A04);
-        LinearLayout halves = new LinearLayout(this);
-        halves.setOrientation(LinearLayout.HORIZONTAL);
-        for (int p = 0; p < 2; p++) halves.addView(half(p, p == 0 ? rom1 : rom2),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
-        root.addView(halves);
+        if (count <= 2) {
+            LinearLayout halves = new LinearLayout(this);
+            halves.setOrientation(LinearLayout.HORIZONTAL);
+            for (int p = 0; p < count; p++) halves.addView(half(p, roms[p]),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            root.addView(halves);
+        } else {
+            LinearLayout rows = new LinearLayout(this);
+            rows.setOrientation(LinearLayout.VERTICAL);
+            for (int r = 0; r < 2; r++) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                for (int c = 0; c < 2; c++) {
+                    int p = r * 2 + c;
+                    if (p < count) row.addView(half(p, roms[p]),
+                            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+                    else row.addView(new View(this),
+                            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+                }
+                rows.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            }
+            root.addView(rows);
+        }
         Button menu = new Button(this);
         menu.setText("☰");
         menu.setTextColor(Color.WHITE);
@@ -83,20 +115,24 @@ public class MultiplayerActivity extends Activity {
         hideBars();
 
         new Thread(() -> {
-            int ret = MultiplayerNative.load(rom1, rom2, save1, save2);
+            int ret = MultiplayerNative.loadN(romPaths, saves, mode);
             if (destroyed) { if (ret >= 0) MultiplayerNative.unload(); return; }
             runOnUiThread(() -> {
                 if (ret < 0) {
                     Toast.makeText(this, ret == -2
                             ? "No se puede mezclar GBA con GB/GBC en el cable link"
-                            : "No se pudo iniciar el multijugador", Toast.LENGTH_LONG).show();
+                            : mode == 1 ? "Printer solo funciona con juegos GB/GBC"
+                            : mode == 2 ? "e-Reader solo funciona con juegos GBA"
+                            : "No se pudo iniciar (GB máximo 2, GBA máximo 4)", Toast.LENGTH_LONG).show();
                     finish();
                     return;
                 }
                 running = true;
                 startAudio();
                 startRender();
-                Toast.makeText(this, "🔗 Cable link conectado · Jugador 1 izquierda, Jugador 2 derecha",
+                Toast.makeText(this, mode == 1 ? "🖨 Game Boy Printer conectado: imprime desde el juego"
+                        : mode == 2 ? "🃏 e-Reader listo: ☰ → Escanear carta"
+                        : "🔗 Cable link conectado · " + count + " jugadores",
                         Toast.LENGTH_LONG).show();
             });
         }).start();
@@ -231,7 +267,7 @@ public class MultiplayerActivity extends Activity {
     }
 
     private void startRender() {
-        for (int p = 0; p < 2; p++)
+        for (int p = 0; p < count; p++)
             buffers[p] = ByteBuffer.allocateDirect(256 * 224 * 2).order(ByteOrder.nativeOrder());
         renderThread = new Thread(() -> {
             while (running) {
@@ -240,7 +276,7 @@ public class MultiplayerActivity extends Activity {
                     continue;
                 }
                 boolean changed = false;
-                for (int p = 0; p < 2; p++) {
+                for (int p = 0; p < count; p++) {
                     int wh = MultiplayerNative.copyFrame(p, buffers[p]);
                     int w = wh & 0xFFFF, h = wh >>> 16;
                     if (w <= 0 || h <= 0) continue;
@@ -256,10 +292,11 @@ public class MultiplayerActivity extends Activity {
                     uiPending = true;
                     runOnUiThread(() -> {
                         uiPending = false;
-                        if (screens[0] != null) screens[0].setImageBitmap(bitmaps[0]);
-                        if (screens[1] != null) screens[1].setImageBitmap(bitmaps[1]);
+                        for (int p = 0; p < count; p++)
+                            if (screens[p] != null) screens[p].setImageBitmap(bitmaps[p]);
                     });
                 }
+                if (mode == 1) pollPrinter();
                 try { Thread.sleep(16); } catch (InterruptedException ignored) {}
             }
         }, "orange-mp-render");
@@ -284,24 +321,130 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
         audioThread.start();
     }
 
+    private void pollPrinter() {
+        int seq = MultiplayerNative.printSeq();
+        if (seq == lastPrintSeq) return;
+        lastPrintSeq = seq;
+        byte[] data = new byte[160 * 1024];
+        int h = MultiplayerNative.copyPrint(data);
+        if (h <= 0) return;
+        Bitmap img = Bitmap.createBitmap(160, h, Bitmap.Config.ARGB_8888);
+        int[] colors = {0xFFF8F8F8, 0xFFA8A8A8, 0xFF505050, 0xFF000000};
+        int[] px = new int[160 * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < 160; x += 4) {
+                int b = data[(x + y * 160) / 4] & 0xFF;
+                px[y * 160 + x] = colors[(b >> 6) & 3];
+                px[y * 160 + x + 1] = colors[(b >> 4) & 3];
+                px[y * 160 + x + 2] = colors[(b >> 2) & 3];
+                px[y * 160 + x + 3] = colors[b & 3];
+            }
+        img.setPixels(px, 0, 160, 0, 0, 160, h);
+        Bitmap big = Bitmap.createScaledBitmap(img, 640, h * 4, false);
+        boolean ok = false;
+        String name = "OrangeGBA-Printer-" + System.currentTimeMillis() + ".png";
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                android.content.ContentValues values = new android.content.ContentValues();
+                values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
+                values.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+                values.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                        android.os.Environment.DIRECTORY_PICTURES + "/OrangeGBA");
+                android.net.Uri uri = getContentResolver().insert(
+                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri != null) try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    ok = big.compress(Bitmap.CompressFormat.PNG, 100, out);
+                }
+            } else {
+                java.io.File dir = new java.io.File(
+                        getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES), "OrangeGBA");
+                dir.mkdirs();
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(dir, name))) {
+                    ok = big.compress(Bitmap.CompressFormat.PNG, 100, out);
+                }
+            }
+        } catch (Exception ignored) {}
+        boolean done = ok;
+        runOnUiThread(() -> Toast.makeText(this, done
+                ? "🖨 Impresión guardada en Imágenes/OrangeGBA"
+                : "🖨 Impresión recibida, no se pudo guardar", Toast.LENGTH_LONG).show());
+        MultiplayerNative.endPrint();
+    }
+
+    private void pickCard() {
+        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+        i.setType("*/*");
+        i.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        startActivityForResult(i, REQ_CARD);
+    }
+
+    @Override protected void onActivityResult(int req, int res, android.content.Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_CARD || res != RESULT_OK || data == null || data.getData() == null) return;
+        android.net.Uri uri = data.getData();
+        new Thread(() -> {
+            String msg;
+            try {
+                byte[] raw = null;
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[65536]; int n;
+                    while ((n = in.read(buf)) > 0) { bos.write(buf, 0, n); if (bos.size() > 8 * 1024 * 1024) break; }
+                    raw = bos.toByteArray();
+                }
+                Bitmap bmp = null;
+                try { bmp = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.length); }
+                catch (Exception ignored) {}
+                byte[] card;
+                if (bmp != null) {
+                    int[] px = new int[bmp.getWidth() * bmp.getHeight()];
+                    bmp.getPixels(px, 0, bmp.getWidth(), 0, 0, bmp.getWidth(), bmp.getHeight());
+                    java.io.File out = new java.io.File(getCacheDir(), "ereader-carta.raw");
+                    card = MultiplayerNative.scanEReaderImage(px, bmp.getWidth(), bmp.getHeight(),
+                            out.getAbsolutePath());
+                    if (card == null) msg = "🃏 No se reconoció la carta en la imagen";
+                    else msg = MultiplayerNative.queueEReaderCard(card)
+                            ? "🃏 Carta escaneada y encolada en el e-Reader"
+                            : "🃏 Carta escaneada, pero el e-Reader no la aceptó";
+                } else {
+                    card = raw;
+                    msg = MultiplayerNative.queueEReaderCard(card)
+                            ? "🃏 Carta .raw encolada en el e-Reader"
+                            : "🃏 Ese archivo no parece carta e-Reader válida";
+                }
+            } catch (Exception e) {
+                msg = "🃏 Error leyendo carta: " + e.getMessage();
+            }
+            String m = msg;
+            runOnUiThread(() -> Toast.makeText(this, m, Toast.LENGTH_LONG).show());
+        }).start();
+    }
+
     private void showMenu() {
         boolean wasPaused = paused;
         setPausedUi(true);
+        String extra = mode == 1 ? "🖨 Printer: terminar impresión"
+                : mode == 2 ? "🃏 Escanear carta e-Reader (.raw o imagen)"
+                : "ℹ Cable link: " + count + " jugadores";
         new AlertDialog.Builder(this)
-                .setTitle("Multijugador local 🔗")
+                .setTitle(mode == 1 ? "Game Boy Printer 🖨" : mode == 2 ? "e-Reader 🃏" : "Multijugador local 🔗")
                 .setItems(new String[]{
                         wasPaused ? "▶ Continuar" : "⏸ Pausar",
-                        "↺ Reiniciar ambos juegos",
+                        extra,
+                        "↺ Reiniciar juego(s)",
                         "ℹ Cómo se juega",
-                        "🚪 Salir (guarda ambas partidas)"}, (d, w) -> {
+                        "🚪 Salir (guarda partida(s))"}, (d, w) -> {
                     switch (w) {
                         case 0: setPausedUi(!wasPaused); break;
                         case 1:
+                            if (mode == 1) { MultiplayerNative.endPrint(); setPausedUi(wasPaused); }
+                            else if (mode == 2) { setPausedUi(wasPaused); pickCard(); }
+                            else setPausedUi(wasPaused);
+                            break;
+                        case 2:
                             new AlertDialog.Builder(this)
-                                    .setTitle("Reiniciar ambos juegos")
-                                    .setMessage("Ambos juegos vuelven a empezar. "
-                                            + "Las partidas guardadas no se borran, "
-                                            + "pero el progreso no guardado se pierde.")
+                                    .setTitle("Reiniciar")
+                                    .setMessage("El/los juego(s) vuelven a empezar. Las partidas guardadas no se borran.")
                                     .setPositiveButton("Reiniciar", (dd, ww) -> new Thread(() -> {
                                         MultiplayerNative.reset();
                                         runOnUiThread(() -> setPausedUi(wasPaused));
@@ -310,21 +453,19 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
                                     .setOnCancelListener(dd -> setPausedUi(wasPaused))
                                     .show();
                             break;
-                        case 2:
+                        case 3:
                             new AlertDialog.Builder(this)
                                     .setTitle("Cómo se juega")
-                                    .setMessage("Pantalla dividida en el mismo teléfono: Jugador 1 a la izquierda y Jugador 2 a la derecha, unidos por cable link emulado.\n\n"
-                                            + "• Cada mitad tiene su cruceta, A/B, L/R, Select y Start táctiles (multitáctil).\n"
-                                            + "• Con dos mandos Bluetooth/USB: el primero controla al Jugador 1 y el segundo al Jugador 2.\n"
-                                            + "• En cada juego entra a su modo de enlace/intercambio como si hubiera cable conectado.\n"
-                                            + "• El Jugador 1 usa su guardado normal y el Jugador 2 uno separado (.p2.sav), así pueden usar el mismo juego sin pisarse la partida.\n"
-                                            + "• No se puede mezclar GBA con GB/GBC.\n\n"
-                                            + "Núcleo mGBA de Jeffrey Pfau (endrift) y colaboradores, MPL-2.0.")
+                                    .setMessage(mode == 1
+                                            ? "Game Boy Printer emulada con el driver oficial de mGBA. En el juego elige imprimir (ej. Game Boy Camera, Pokémon) y la imagen se guarda en Imágenes/OrangeGBA.\n\nNúcleo mGBA de Jeffrey Pfau (endrift), MPL-2.0."
+                                            : mode == 2
+                                            ? "e-Reader emulado por mGBA. Abre el juego e-Reader y en ☰ escanea una carta .raw/.bin o una imagen de carta; se encola en el cartucho. Sin cartas incluidas.\n\nNúcleo mGBA de Jeffrey Pfau (endrift), MPL-2.0."
+                                            : "Pantalla dividida en el mismo teléfono, cable link emulado lockstep de mGBA. GBA admite 2-4 jugadores; GB/GBC máximo 2 (límite del hardware). Cada jugador extra usa guardado .p2/.p3/.p4.sav. Mandos: primero Jugador 1, segundo Jugador 2, etc. No mezclar GBA con GB/GBC.\n\nNúcleo mGBA de Jeffrey Pfau (endrift), MPL-2.0.")
                                     .setPositiveButton("Entendido", (dd, ww) -> setPausedUi(wasPaused))
                                     .setOnCancelListener(dd -> setPausedUi(wasPaused))
                                     .show();
                             break;
-                        case 3: finish(); break;
+                        case 4: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> setPausedUi(wasPaused))
@@ -356,7 +497,7 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
     private int playerForPad(int deviceId) {
         Integer p = padPlayer.get(deviceId);
         if (p == null) {
-            p = padPlayer.size() >= 2 ? 1 : padPlayer.size();
+            p = Math.min(padPlayer.size(), count - 1);
             padPlayer.put(deviceId, p);
             Toast.makeText(this, "🎮 Mando conectado: Jugador " + (p + 1), Toast.LENGTH_SHORT).show();
         }
@@ -435,7 +576,7 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
     @Override protected void onPause() {
         super.onPause();
         lifecyclePaused = true;
-        for (int p = 0; p < 2; p++) {
+        for (int p = 0; p < count; p++) {
             touchMask[p] = 0; padMask[p] = 0; applyKeys(p);
         }
         if (running && !paused)

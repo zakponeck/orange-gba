@@ -67,7 +67,7 @@ public class ExtrasActivity extends Activity {
         status=text("");
         if(romFile!=null) gameSection();
         if(romFile!=null) thirdGameSection();
-        netplaySection(); librarySection(); syncSection(); lookSection(); accessSection(); performanceSection(); raSection(); limitsSection();
+        netplaySection(); librarySection(); syncSection(); luaSection(); ocrSection(); lookSection(); accessSection(); performanceSection(); raSection(); limitsSection();
     }
     private void gameSection(){
         title("🎮 Este juego",19);
@@ -238,6 +238,12 @@ public class ExtrasActivity extends Activity {
         button("☁ Bajar respaldo de WebDAV",v->{saveWebdav(url,user,pass);new AlertDialog.Builder(this).setTitle("Bajar respaldo").setMessage("Reemplazará partidas/estados/carátulas actuales con los del servidor.").setPositiveButton("Bajar", (d,w)->syncWebdav(false)).setNegativeButton("Cancelar",null).show();});
         button("📁 Sincronizar con carpeta (Drive/SMB/SD)",v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);startActivityForResult(i,REQ_SYNC_FOLDER);});
         button("📤 Compartir respaldo (Sender / otra app)",v->shareBackup());
+        toggle("☁ Nube automática: subir a WebDAV al abrir (máx. 1 vez/hora)","cloudAuto",false);
+        button("☁ Subir ahora a WebDAV (nube)",v->{saveWebdav(url,user,pass);status.setText("Subiendo…");new Thread(()->{try{CloudSync.upload(this,prefs);runOnUiThread(()->status.setText("✅ Nube: respaldo subido"));}catch(Exception e){runOnUiThread(()->status.setText("❌ Nube: "+e.getMessage()));}}).start();});
+        text("Drive/Dropbox/OneDrive directos necesitan registrar tu propia app OAuth gratuita una vez (sin tarjeta). Mientras tanto: carpeta del sistema con la app de Drive, o WebDAV (Nextcloud/pCloud). Nunca pongas tu contraseña de la nube aquí.");
+        button("🔑 Guía: registrar app en Google Drive (OAuth)",v->openUrl("https://console.cloud.google.com/apis/credentials"));
+        button("🔑 Guía: registrar app en Dropbox (OAuth)",v->openUrl("https://www.dropbox.com/developers/apps"));
+        button("🔑 Guía: registrar app en OneDrive (OAuth)",v->openUrl("https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"));
         button("🗂 Guardar versión local del respaldo",v->status.setText(saveLocalVersion()));
         button("🗂 Restaurar una versión local",v->restoreLocalVersion());
     }
@@ -292,6 +298,21 @@ public class ExtrasActivity extends Activity {
         }catch(Exception e){runOnUiThread(()->toast("No se pudo preparar respaldo"));}}).start();
     }
 
+    private void openUrl(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){toast("No se pudo abrir el enlace");}}
+    private File luaFile(){File dir=new File(getFilesDir(),"lua");dir.mkdirs();return new File(dir,(romFile==null?"global":romFile.getName())+".lua");}
+    private void luaSection(){
+        title("🌙 Scripts Lua",19);
+        text("Lua real (LuaJ, Lua 5.2) en caja de arena: sin archivos ni internet. En el juego ☰ → Ejecutar script Lua controla botones. API: orange.press(\"A\"), orange.release(\"A\"), orange.tap(\"A\",10), orange.wait(60), orange.peek(0x123), orange.log(\"hola\"), print(...).");
+        String def="-- Ejemplo: pulsa A, espera 1 segundo, registra RAM\norange.tap(\"A\", 10)\norange.wait(60)\nprint(\"RAM[0]=\", orange.peek(0))\n";
+        EditText script=input("Script Lua de este juego",luaFile().exists()?readText(luaFile()):def,true);
+        button("🌙 Guardar script Lua",v->{writeText(luaFile(),script.getText().toString());toast("Script Lua guardado");});
+        button("▶ Probar script aquí (sin botones)",v->{writeText(luaFile(),script.getText().toString());status.setText("Ejecutando Lua…");new Thread(()->{String out=LuaRunner.run(script.getText().toString(),new LuaRunner.Host(){public void press(String b,boolean d){}public int peek(int o){return -1;}public void log(String l){}public boolean stopped(){return false;}});runOnUiThread(()->status.setText(out));}).start();});
+    }
+    private void ocrSection(){
+        title("🔎 OCR / traducir pantalla",19);
+        text("En el juego ☰ → OCR de pantalla: captura ampliada y se comparte a Google Lens u otra app OCR instalada; copias el texto y lo pegas en el Traductor offline de arriba. Sin modelo pesado ni subir tu partida: tú eliges la app.");
+        button("🔎 Abrir Google Lens (si está instalado)",v->{try{Intent i=getPackageManager().getLaunchIntentForPackage("com.google.ar.lens");if(i==null)throw new Exception();startActivity(i);}catch(Exception e){openUrl("https://lens.google.com/");}});
+    }
     private void lookSection(){
         title("🎨 Skins y shaders",19);
         String[] skins={"GBA clásica (morada)","GBA SP (vertical)","Game Boy Micro (compacta)","Orange (naranja)"};
@@ -329,7 +350,7 @@ public class ExtrasActivity extends Activity {
     }
     private void raSection(){
         title("🏆 RetroAchievements",19);
-        text("Consulta perfil y logros recientes con usuario/clave API gratuita. Modo hardcore queda marcado para cuando el núcleo traiga rcheevos; desbloqueo dentro del juego aún no, no te lo vendo como hecho.");
+        text("Consulta perfil/recientes y, en el juego ☰ → RetroAchievements, lista logros del juego y vigila memoria para avisarte localmente cuando una condición simple se cumple. Aviso local no desbloquea en el servidor RA (eso exige rcheevos en el núcleo); no te lo vendo como hecho.");
         toggle("🏆 Modo hardcore RetroAchievements (preferencia)","raHardcore",false);
         EditText user=input("Usuario RetroAchievements",prefs.texto("raUser",""),false);
         EditText key=input("Clave API RetroAchievements",prefs.texto("raKey",""),false);key.setInputType(0x81);
@@ -349,11 +370,12 @@ public class ExtrasActivity extends Activity {
     }
     private void limitsSection(){
         title("ℹ Límites honestos de esta ronda",19);
-        text("• Núcleo directo completo: no en esta ronda. Printer/e-Reader/Lua/RTC manual/link 3-4 siguen sin exponerse en el núcleo libretro usado; exigiría reemplazar el puente y probar con hardware/juegos reales.\n"
-            +"• Netplay sala: código sí; en internet requiere reenviar TCP 47620 + UDP 47622 o VPN/Tailscale. Sin servidor central no hay matchmaking público.\n"
-            +"• RetroAchievements: perfil/recientes y preferencia hardcore sí; desbloqueo en juego no todavía.\n"
-            +"• OCR: traductor offline manual sí; OCR automático de pantalla no, para no meter un modelo pesado sin probar.\n"
-            +"• Nube: WebDAV/carpeta/Sender con versiones locales sí; Drive/Dropbox/OneDrive directos requieren registro OAuth propio.");
+        text("• Printer GB y e-Reader GBA: sí, con drivers oficiales de mGBA (Multijugador → Printer/e-Reader). Link GBA 2-4 mismo teléfono; GB/GBC máximo 2 por hardware.\n"
+            +"• Lua: sí, LuaJ en caja de arena controla botones y lee RAM; no es el scripting interno de mGBA.\n"
+            +"• Netplay sala: código sí; en internet requiere reenviar TCP 47620 + UDP 47622 o VPN/Tailscale.\n"
+            +"• RetroAchievements: perfil, lista del juego y aviso local por memoria sí; desbloqueo en servidor no (exige rcheevos).\n"
+            +"• OCR: captura a Lens/app OCR + traductor offline sí; modelo OCR interno no, para no inflar el APK.\n"
+            +"• Nube: WebDAV automática/manual, carpeta Drive/SMB y Sender sí; Drive/Dropbox/OneDrive directos requieren tu registro OAuth gratuito.");
     }
 
     @Override protected void onActivityResult(int req,int res,Intent data){

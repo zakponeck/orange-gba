@@ -1435,6 +1435,9 @@ public class EmulatorActivity extends Activity {
                         ? "silenciado" : prefs.volumenJuego(romFile.getName()) + "%"),
                 tvPresentation != null ? "📺 Apagar pantalla externa/TV"
                         : "📺 Pantalla externa / TV (HDMI o transmitir)",
+                "🌙 Ejecutar script Lua de este juego",
+                "🔎 OCR de pantalla (Lens / app OCR)",
+                "🏆 RetroAchievements de este juego",
                 "🚪 Salir (guarda partida y estado)"};
         new AlertDialog.Builder(this)
                 .setTitle(romFile.getName())
@@ -1600,11 +1603,107 @@ public class EmulatorActivity extends Activity {
                         }
                         case 28: showVolumeDialog(wasPaused); break;
                         case 29: toggleTvPresentation(wasPaused); break;
-                        case 30: finish(); break;
+                        case 30: runLuaScript(wasPaused); break;
+                        case 31: ocrScreen(wasPaused); break;
+                        case 32: raPanel(wasPaused); break;
+                        case 33: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
                 .show();
+    }
+
+    private volatile boolean luaStop = false;
+    private void runLuaScript(boolean wasPaused) {
+        File f = new File(new File(getFilesDir(), "lua"), romFile.getName() + ".lua");
+        if (!f.exists()) {
+            toast("Sin script Lua: créalo en 🧩 Tercera ronda → Scripts Lua");
+            paused = wasPaused; return;
+        }
+        String script;
+        try { script = new String(readFully(f), java.nio.charset.StandardCharsets.UTF_8); }
+        catch (Exception e) { toast("No se pudo leer el script Lua"); paused = wasPaused; return; }
+        paused = false;
+        luaStop = false;
+        toast("🌙 Lua ejecutando…");
+        new Thread(() -> {
+            String out = LuaRunner.run(script, new LuaRunner.Host() {
+                public void press(String button, boolean down) {
+                    int id = luaButton(button);
+                    if (id >= 0) Native.setButton(id, down);
+                }
+                public int peek(int offset) { return Native.peekRam(offset); }
+                public void log(String line) { runOnUiThread(() -> toast("🌙 " + line)); }
+                public boolean stopped() { return luaStop || isFinishing(); }
+            });
+            runOnUiThread(() -> toast(out.length() > 300 ? out.substring(0, 300) : out));
+        }, "orange-lua").start();
+    }
+    private int luaButton(String b) {
+        switch (b.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "A": return Native.A;
+            case "B": return Native.B;
+            case "L": return Native.L;
+            case "R": return Native.R;
+            case "SELECT": return Native.SELECT;
+            case "START": return Native.START;
+            case "UP": case "ARRIBA": return Native.UP;
+            case "DOWN": case "ABAJO": return Native.DOWN;
+            case "LEFT": case "IZQUIERDA": return Native.LEFT;
+            case "RIGHT": case "DERECHA": return Native.RIGHT;
+            default: return -1;
+        }
+    }
+    private void ocrScreen(boolean wasPaused) {
+        Bitmap shot;
+        synchronized (bitmapLock) { shot = bitmap == null ? null : bitmap.copy(Bitmap.Config.ARGB_8888, false); }
+        if (shot == null) { toast("Sin imagen todavía"); paused = wasPaused; return; }
+        Bitmap big = Bitmap.createScaledBitmap(shot, shot.getWidth() * 4, shot.getHeight() * 4, false);
+        new Thread(() -> {
+            try {
+                File f = new File(getCacheDir(), "pantalla.png");
+                try (FileOutputStream out = new FileOutputStream(f)) {
+                    big.compress(Bitmap.CompressFormat.PNG, 100, out);
+                }
+                Uri uri = Uri.parse("content://" + getPackageName() + ".fileprovider/" + f.getName());
+                // SimpleFileProvider sirve desde cacheDir por nombre
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("image/png");
+                i.putExtra(Intent.EXTRA_STREAM, uri);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> {
+                    try { startActivity(Intent.createChooser(i, "🔎 OCR con Lens u otra app")); }
+                    catch (Exception e) { toast("Instala Google Lens u otra app OCR"); }
+                    paused = wasPaused;
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> { toast("No se pudo preparar OCR"); paused = wasPaused; });
+            }
+        }).start();
+    }
+    private void raPanel(boolean wasPaused) {
+        String user = prefs.texto("raUser", ""), key = prefs.texto("raKey", "");
+        if (user.isEmpty() || key.isEmpty()) {
+            toast("Pon usuario/clave RA en 🧩 Tercera ronda → RetroAchievements");
+            paused = wasPaused; return;
+        }
+        toast("🏆 Buscando juego en RetroAchievements…");
+        new Thread(() -> {
+            String msg;
+            try {
+                msg = RaClient.panel(this, romFile, user, key, isGbGame(),
+                        title -> runOnUiThread(() -> toast("🏆 Condición cumplida (aviso local): " + title)));
+            } catch (Exception e) {
+                msg = "❌ RetroAchievements: " + e.getMessage();
+            }
+            String m = msg;
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                    .setTitle("🏆 RetroAchievements")
+                    .setMessage(m)
+                    .setPositiveButton("Entendido", (d, w) -> paused = wasPaused)
+                    .setOnCancelListener(d -> paused = wasPaused)
+                    .show());
+        }).start();
     }
 
     private File stateThumbFile(int slot) {

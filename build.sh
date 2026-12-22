@@ -111,6 +111,8 @@ download_dep "https://repo1.maven.org/maven2/commons-io/commons-io/2.20.0/common
 download_dep "https://repo1.maven.org/maven2/commons-codec/commons-codec/1.19.0/commons-codec-1.19.0.jar" commons-codec-1.19.0.jar 5c3881e4f556855e9c532927ee0c9dfde94cc66760d5805c031a59887070af5f
 download_dep "https://repo1.maven.org/maven2/com/github/junrar/junrar/8.1.2/junrar-8.1.2.jar" junrar-8.1.2.jar 6f8204a7fa257af3fb127d0d71176bc5f55d9a572fc576d02d67bf79def19b15
 download_dep "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.jar" slf4j-api-2.0.17.jar 7b751d952061954d5abfed7181c1f645d336091b679891591d63329c622eb832
+# Lua real en caja de arena (LuaJ 3.0.1, MIT)
+download_dep "https://repo1.maven.org/maven2/org/luaj/luaj-jse/3.0.1/luaj-jse-3.0.1.jar" luaj-jse-3.0.1.jar 9b1f0a3e8f68427c6d74c2bf00ae0e6dbfce35994d3001fed4cef6ecda50be55
 DEPS_CP=$(printf '%s:' "$DEPS"/*.jar); DEPS_CP=${DEPS_CP%:}
 
 # 2) Recursos + manifiesto (limpio: clases/R viejos no deben quedar en el APK)

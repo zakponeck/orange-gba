@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -17,9 +18,11 @@
 #include <mgba/internal/gb/gb.h>
 #include <mgba/internal/gb/sio/lockstep.h>
 #include <mgba/internal/gba/sio/lockstep.h>
+#include <mgba/internal/gb/sio/printer.h>
+#include <mgba/gba/interface.h>
 #include <mgba-util/audio-buffer.h>
 
-#define MP_PLAYERS 2
+#define MP_PLAYERS 4
 #define MP_MAX_W 256
 #define MP_MAX_H 224
 #define MP_AUDIO_CAP (65536 * 2)
@@ -57,14 +60,34 @@ struct MpPlayer {
 
 static struct MpPlayer players[MP_PLAYERS];
 static enum mPlatform mpPlatform = mPLATFORM_NONE;
+static int mpCount = 0;
+static int mpMode = 0; // 0 link, 1 printer GB, 2 e-Reader GBA
+static struct GBPrinter mpPrinter;
+static bool mpPrinterInit = false;
+#define PRINT_CAP (160*1024)
+static uint8_t printData[PRINT_CAP];
+static volatile int printHeight = 0;
+static volatile int printSeq = 0;
+static pthread_mutex_t printLock = PTHREAD_MUTEX_INITIALIZER;
+static void mpPrintCb(struct GBPrinter* pr, int height, const uint8_t* data) {
+    (void) pr;
+    if (height <= 0) return;
+    int bytes = height * 160 / 4;
+    if (bytes > PRINT_CAP) { height = PRINT_CAP * 4 / 160; bytes = height * 160 / 4; }
+    pthread_mutex_lock(&printLock);
+    memcpy(printData, data, bytes);
+    printHeight = height;
+    printSeq++;
+    pthread_mutex_unlock(&printLock);
+}
 static struct GBASIOLockstepCoordinator gbaCoordinator;
 static struct GBSIOLockstep gbLockstep;
 static pthread_mutex_t gbLock = PTHREAD_MUTEX_INITIALIZER;
 static volatile bool mpRunning = false;
 static volatile bool mpPaused = false;
 static struct timespec paceDeadline[MP_PLAYERS];
-static bool paceInit[MP_PLAYERS] = {false, false};
-static uint32_t lastCopiedFrame[MP_PLAYERS] = {0, 0};
+static bool paceInit[MP_PLAYERS] = {false, false, false, false};
+static uint32_t lastCopiedFrame[MP_PLAYERS] = {0, 0, 0, 0};
 
 // ---------- Netplay WiFi determinista ----------
 // Ambos teléfonos simulan las dos instancias; solo viajan los botones,
@@ -75,7 +98,7 @@ static volatile bool netplay = false;
 static volatile bool netAbort = false;
 static int netInputs[MP_PLAYERS][NET_RING];
 static volatile bool netHave[MP_PLAYERS][NET_RING];
-static volatile uint32_t netFrame[MP_PLAYERS] = {0, 0};
+static volatile uint32_t netFrame[MP_PLAYERS] = {0, 0, 0, 0};
 static uint32_t netConsumed[MP_PLAYERS] = {0, 0};
 static uint32_t netHash[MP_PLAYERS][1024];
 static pthread_mutex_t netLock = PTHREAD_MUTEX_INITIALIZER;
@@ -316,12 +339,11 @@ static void cleanupPlayer(struct MpPlayer* p) {
 }
 
 // Devuelve: 0 = GBA, 1 = GB/GBC, -1 = error, -2 = plataformas mezcladas.
-int orange_mp_load(const char* rom1, const char* rom2, const char* save1, const char* save2) {
-    if (mpRunning) return -1;
+int orange_mp_load_n(const char** roms, const char** saves, int count, int mode) {
+    if (mpRunning || count < 1 || count > MP_PLAYERS) return -1;
     memset(players, 0, sizeof(players));
-    const char* roms[MP_PLAYERS] = {rom1, rom2};
-    const char* saves[MP_PLAYERS] = {save1, save2};
-    for (int i = 0; i < MP_PLAYERS; i++) {
+    mpCount = count; mpMode = mode;
+    for (int i = 0; i < count; i++) {
         struct MpPlayer* p = &players[i];
         p->index = i;
         p->awake = 1;
@@ -330,9 +352,8 @@ int orange_mp_load(const char* rom1, const char* rom2, const char* save1, const 
         if (!p->core) goto fail;
         if (i == 0) mpPlatform = p->core->platform(p->core);
         else if (p->core->platform(p->core) != mpPlatform) {
-            cleanupPlayer(&players[0]);
-            cleanupPlayer(&players[1]);
-            mpPlatform = mPLATFORM_NONE;
+            for (int j = 0; j <= i; j++) cleanupPlayer(&players[j]);
+            mpPlatform = mPLATFORM_NONE; mpCount = 0;
             return -2;
         }
         p->core->init(p->core);
@@ -363,9 +384,19 @@ int orange_mp_load(const char* rom1, const char* rom2, const char* save1, const 
         p->thread.frameCallback = mpFrameCallback;
     }
 
-    if (mpPlatform == mPLATFORM_GBA) {
+    if (mpPlatform == mPLATFORM_GB && count > 2) goto fail; // MAX_GBS=2 en mGBA
+    if (mode == 1) { // Game Boy Printer
+        if (mpPlatform != mPLATFORM_GB || count != 1) goto fail;
+        GBPrinterCreate(&mpPrinter);
+        mpPrinter.print = mpPrintCb;
+        mpPrinterInit = true;
+        struct GB* gb = (struct GB*) players[0].core->board;
+        GBSIOSetDriver(&gb->sio, &mpPrinter.d);
+    } else if (mode == 2) { // e-Reader: cartucho GBA, carta se encola luego
+        if (mpPlatform != mPLATFORM_GBA || count != 1) goto fail;
+    } else if (mpPlatform == mPLATFORM_GBA) {
         GBASIOLockstepCoordinatorInit(&gbaCoordinator);
-        for (int i = 0; i < MP_PLAYERS; i++) {
+        for (int i = 0; i < count; i++) {
             struct MpPlayer* p = &players[i];
             memset(&p->gbaUser, 0, sizeof(p->gbaUser));
             p->gbaUser.sleep = gbaSleep;
@@ -387,7 +418,7 @@ int orange_mp_load(const char* rom1, const char* rom2, const char* save1, const 
         gbLockstep.d.unusedCycles = gbUnusedCyclesCb;
         gbLockstep.d.unload = gbUnloadCb;
         GBSIOLockstepInit(&gbLockstep);
-        for (int i = 0; i < MP_PLAYERS; i++) {
+        for (int i = 0; i < count; i++) {
             struct MpPlayer* p = &players[i];
             memset(&p->gbNode, 0, sizeof(p->gbNode));
             GBSIOLockstepNodeCreate(&p->gbNode);
@@ -400,19 +431,21 @@ int orange_mp_load(const char* rom1, const char* rom2, const char* save1, const 
     pthread_mutex_lock(&audioLock);
     audioHead = audioTail = 0;
     pthread_mutex_unlock(&audioLock);
-    paceInit[0] = paceInit[1] = false;
-    lastCopiedFrame[0] = lastCopiedFrame[1] = 0;
+    for (int i = 0; i < MP_PLAYERS; i++) { paceInit[i] = false; lastCopiedFrame[i] = 0; }
     mpPaused = false;
     mpRunning = true;
-    // Jugador 2 primero para que el 1 (reloj) arranque con el cable listo.
-    mCoreThreadStart(&players[1].thread);
-    mCoreThreadStart(&players[0].thread);
+    // Jugadores extra primero para que el 1 (reloj) arranque con el cable listo.
+    for (int i = count - 1; i >= 0; i--) mCoreThreadStart(&players[i].thread);
     return mpPlatform == mPLATFORM_GBA ? 0 : 1;
 fail:
-    cleanupPlayer(&players[0]);
-    cleanupPlayer(&players[1]);
-    mpPlatform = mPLATFORM_NONE;
+    for (int i = 0; i < count; i++) cleanupPlayer(&players[i]);
+    mpPlatform = mPLATFORM_NONE; mpCount = 0;
     return -1;
+}
+int orange_mp_load(const char* rom1, const char* rom2, const char* save1, const char* save2) {
+    const char* roms[2] = {rom1, rom2};
+    const char* saves[2] = {save1, save2};
+    return orange_mp_load_n(roms, saves, 2, 0);
 }
 
 void orange_mp_unload(void) {
@@ -422,33 +455,38 @@ void orange_mp_unload(void) {
     pthread_mutex_lock(&netLock);
     pthread_cond_broadcast(&netCond);
     pthread_mutex_unlock(&netLock);
-    for (int i = 0; i < MP_PLAYERS; i++) mCoreThreadEnd(&players[i].thread);
-    for (int i = 0; i < MP_PLAYERS; i++) mCoreThreadJoin(&players[i].thread);
-    if (mpPlatform == mPLATFORM_GBA) {
-        for (int i = 0; i < MP_PLAYERS; i++)
+    for (int i = 0; i < mpCount; i++) mCoreThreadEnd(&players[i].thread);
+    for (int i = 0; i < mpCount; i++) mCoreThreadJoin(&players[i].thread);
+    if (mpMode == 1 && mpPrinterInit) {
+        struct GB* gb = (struct GB*) players[0].core->board;
+        GBPrinterDonePrinting(&mpPrinter);
+        GBSIOSetDriver(&gb->sio, NULL);
+        mpPrinterInit = false;
+    } else if (mpMode == 0 && mpPlatform == mPLATFORM_GBA) {
+        for (int i = 0; i < mpCount; i++)
             players[i].core->setPeripheral(players[i].core, mPERIPH_GBA_LINK_PORT, NULL);
-        for (int i = 0; i < MP_PLAYERS; i++)
+        for (int i = 0; i < mpCount; i++)
             GBASIOLockstepCoordinatorDetach(&gbaCoordinator, &players[i].gbaDriver);
         GBASIOLockstepCoordinatorDeinit(&gbaCoordinator);
-    } else if (mpPlatform == mPLATFORM_GB) {
-        for (int i = 0; i < MP_PLAYERS; i++) {
+    } else if (mpMode == 0 && mpPlatform == mPLATFORM_GB) {
+        for (int i = 0; i < mpCount; i++) {
             struct GB* gb = (struct GB*) players[i].core->board;
             GBSIOSetDriver(&gb->sio, NULL);
         }
-        for (int i = MP_PLAYERS - 1; i >= 0; i--)
+        for (int i = mpCount - 1; i >= 0; i--)
             GBSIOLockstepDetachNode(&gbLockstep, &players[i].gbNode);
         mLockstepDeinit(&gbLockstep.d);
     }
-    for (int i = 0; i < MP_PLAYERS; i++) {
+    for (int i = 0; i < mpCount; i++) {
         players[i].core->unloadROM(players[i].core);
         cleanupPlayer(&players[i]);
         pthread_mutex_destroy(&players[i].frameLock);
     }
-    mpPlatform = mPLATFORM_NONE;
+    mpPlatform = mPLATFORM_NONE; mpCount = 0; mpMode = 0;
 }
 
 void orange_mp_set_keys(int player, int mask) {
-    if (!mpRunning || player < 0 || player >= MP_PLAYERS) return;
+    if (!mpRunning || player < 0 || player >= mpCount) return;
     players[player].keys = mask;
     players[player].core->setKeys(players[player].core, mapKeys(mpPlatform, mask));
 }
@@ -456,26 +494,26 @@ void orange_mp_set_keys(int player, int mask) {
 void orange_mp_set_paused(bool paused) {
     if (!mpRunning || paused == mpPaused) return;
     mpPaused = paused;
-    for (int i = 0; i < MP_PLAYERS; i++) {
+    for (int i = 0; i < mpCount; i++) {
         if (paused) mCoreThreadPause(&players[i].thread);
         else mCoreThreadUnpause(&players[i].thread);
     }
-    paceInit[0] = paceInit[1] = false;
+    for (int i = 0; i < MP_PLAYERS; i++) paceInit[i] = false;
 }
 
 void orange_mp_reset(void) {
     if (!mpRunning) return;
     bool wasPaused = mpPaused;
     if (!wasPaused) orange_mp_set_paused(true);
-    for (int i = 0; i < MP_PLAYERS; i++) mCoreThreadInterrupt(&players[i].thread);
-    for (int i = 0; i < MP_PLAYERS; i++) players[i].core->reset(players[i].core);
-    for (int i = 0; i < MP_PLAYERS; i++) mCoreThreadContinue(&players[i].thread);
+    for (int i = 0; i < mpCount; i++) mCoreThreadInterrupt(&players[i].thread);
+    for (int i = 0; i < mpCount; i++) players[i].core->reset(players[i].core);
+    for (int i = 0; i < mpCount; i++) mCoreThreadContinue(&players[i].thread);
     if (!wasPaused) orange_mp_set_paused(false);
-    paceInit[0] = paceInit[1] = false;
+    for (int i = 0; i < MP_PLAYERS; i++) paceInit[i] = false;
 }
 
 int orange_mp_copy_frame(int player, void* dst) {
-    if (!mpRunning || player < 0 || player >= MP_PLAYERS || !dst) return 0;
+    if (!mpRunning || player < 0 || player >= mpCount || !dst) return 0;
     struct MpPlayer* p = &players[player];
     // Sin cuadro nuevo (pausa) no copiar ni repintar: ahorra batería.
     if (p->frameCount == lastCopiedFrame[player]) return 0;
@@ -509,19 +547,20 @@ int orange_mp_audio_rate(void) {
 }
 
 uint32_t orange_mp_frame_count(int player) {
-    if (player < 0 || player >= MP_PLAYERS) return 0;
+    if (player < 0 || player >= mpCount) return 0;
     return players[player].frameCount;
 }
 
 int orange_mp_connected(int player) {
-    if (!mpRunning || player < 0 || player >= MP_PLAYERS) return 0;
+    if (!mpRunning || player < 0 || player >= mpCount) return 0;
+    if (mpMode != 0) return 0;
     if (mpPlatform == mPLATFORM_GBA)
         return players[player].gbaDriver.d.connectedDevices(&players[player].gbaDriver.d);
     return gbLockstep.d.attached - 1;
 }
 
 uint32_t orange_mp_read32(int player, uint32_t address) {
-    if (!mpRunning || player < 0 || player >= MP_PLAYERS) return 0;
+    if (!mpRunning || player < 0 || player >= mpCount) return 0;
     return players[player].core->busRead32(players[player].core, address);
 }
 
@@ -650,4 +689,114 @@ Java_com_zakponeck_orangegba_MultiplayerNative_netFrame(JNIEnv* env, jclass claz
 JNIEXPORT jint JNICALL
 Java_com_zakponeck_orangegba_MultiplayerNative_frameHash(JNIEnv* env, jclass clazz, jint player, jint frame) {
     (void) env; (void) clazz; return (jint) orange_mp_frame_hash(player, (uint32_t) frame);
+}
+
+// ---------- Cuarta ronda: link 3-4, Printer, e-Reader ----------
+JNIEXPORT jint JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_loadN(JNIEnv* env, jclass clazz,
+        jobjectArray roms, jobjectArray saves, jint mode) {
+    (void) clazz;
+    jsize count = (*env)->GetArrayLength(env, roms);
+    if (count < 1 || count > MP_PLAYERS) return -1;
+    const char* r[MP_PLAYERS]; const char* sv[MP_PLAYERS];
+    jstring jr[MP_PLAYERS]; jstring js[MP_PLAYERS];
+    for (int i = 0; i < count; i++) {
+        jr[i] = (jstring) (*env)->GetObjectArrayElement(env, roms, i);
+        js[i] = (jstring) (*env)->GetObjectArrayElement(env, saves, i);
+        r[i] = (*env)->GetStringUTFChars(env, jr[i], NULL);
+        sv[i] = js[i] ? (*env)->GetStringUTFChars(env, js[i], NULL) : "";
+    }
+    int ret = orange_mp_load_n(r, sv, count, mode);
+    for (int i = 0; i < count; i++) {
+        (*env)->ReleaseStringUTFChars(env, jr[i], r[i]);
+        if (js[i]) (*env)->ReleaseStringUTFChars(env, js[i], sv[i]);
+    }
+    return ret;
+}
+JNIEXPORT jint JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_printSeq(JNIEnv* env, jclass clazz) {
+    (void) env; (void) clazz; return printSeq;
+}
+/** Copia la última tira impresa (2 bits/píxel, 160 de ancho); devuelve alto o 0. */
+JNIEXPORT jint JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_copyPrint(JNIEnv* env, jclass clazz, jbyteArray out) {
+    (void) clazz;
+    pthread_mutex_lock(&printLock);
+    int h = printHeight;
+    int bytes = h * 160 / 4;
+    if (h > 0 && bytes <= (*env)->GetArrayLength(env, out))
+        (*env)->SetByteArrayRegion(env, out, 0, bytes, (const jbyte*) printData);
+    else h = 0;
+    pthread_mutex_unlock(&printLock);
+    return h;
+}
+JNIEXPORT void JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_endPrint(JNIEnv* env, jclass clazz) {
+    (void) env; (void) clazz;
+    if (mpRunning && mpMode == 1 && mpPrinterInit) GBPrinterDonePrinting(&mpPrinter);
+}
+/** Encola una carta e-Reader cruda (.raw/.bin) en el cartucho GBA en curso. */
+JNIEXPORT jboolean JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_queueEReaderCard(JNIEnv* env, jclass clazz, jbyteArray data) {
+    (void) clazz;
+    if (!mpRunning || mpMode != 2 || mpPlatform != mPLATFORM_GBA) return JNI_FALSE;
+    jsize len = (*env)->GetArrayLength(env, data);
+    if (len <= 0 || len > 1024 * 1024) return JNI_FALSE;
+    jbyte* buf = (*env)->GetByteArrayElements(env, data, NULL);
+    if (!buf) return JNI_FALSE;
+    bool wasPaused = mpPaused;
+    if (!wasPaused) orange_mp_set_paused(true);
+    mCoreThreadInterrupt(&players[0].thread);
+    GBACartEReaderQueueCard((struct GBA*) players[0].core->board, buf, (size_t) len);
+    mCoreThreadContinue(&players[0].thread);
+    if (!wasPaused) orange_mp_set_paused(false);
+    (*env)->ReleaseByteArrayElements(env, data, buf, JNI_ABORT);
+    return JNI_TRUE;
+}
+/** Escanea imagen de carta e-Reader (ARGB) y devuelve .raw, o null si no se reconoce. */
+JNIEXPORT jbyteArray JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_scanEReaderImage(JNIEnv* env, jclass clazz,
+        jintArray argb, jint width, jint height, jstring outPath) {
+    (void) clazz;
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return NULL;
+    jint* px = (*env)->GetIntArrayElements(env, argb, NULL);
+    if (!px) return NULL;
+    // EReaderScanLoadImage espera RGB de 3 bytes/píxel en orden de memoria.
+    uint8_t* rgb = malloc((size_t) width * height * 3);
+    if (!rgb) { (*env)->ReleaseIntArrayElements(env, argb, px, JNI_ABORT); return NULL; }
+    for (int i = 0; i < width * height; i++) {
+        rgb[i * 3 + 0] = (px[i] >> 16) & 0xFF;
+        rgb[i * 3 + 1] = (px[i] >> 8) & 0xFF;
+        rgb[i * 3 + 2] = px[i] & 0xFF;
+    }
+    (*env)->ReleaseIntArrayElements(env, argb, px, JNI_ABORT);
+    struct EReaderScan* scan = EReaderScanLoadImage(rgb, width, height, width * 3);
+    free(rgb);
+    if (!scan) return NULL;
+    jbyteArray result = NULL;
+    if (EReaderScanCard(scan)) {
+        const char* path = (*env)->GetStringUTFChars(env, outPath, NULL);
+        if (EReaderScanSaveRaw(scan, path, false)) {
+            FILE* f = fopen(path, "rb");
+            if (f) {
+                fseek(f, 0, SEEK_END); long len = ftell(f); fseek(f, 0, SEEK_SET);
+                if (len > 0 && len <= 1024 * 1024) {
+                    result = (*env)->NewByteArray(env, (jsize) len);
+                    jbyte* tmp = malloc(len);
+                    if (tmp && fread(tmp, 1, len, f) == (size_t) len)
+                        (*env)->SetByteArrayRegion(env, result, 0, (jsize) len, tmp);
+                    free(tmp);
+                }
+                fclose(f);
+            }
+        }
+        (*env)->ReleaseStringUTFChars(env, outPath, path);
+    }
+    EReaderScanDestroy(scan);
+    return result;
+}
+JNIEXPORT jint JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_read32(JNIEnv* env, jclass clazz, jint player, jint address) {
+    (void) env; (void) clazz;
+    return (jint) orange_mp_read32(player, (uint32_t) address);
 }
