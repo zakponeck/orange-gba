@@ -78,6 +78,10 @@ public class MainActivity extends Activity {
             java.util.Collections.synchronizedMap(new java.util.HashMap<>());
     /** Caché de carátulas dimensionada a la RAM real (gama baja incluida). */
     private android.util.LruCache<String, Bitmap> coverCache;
+    private android.widget.EditText searchInput;
+    /** Datos de tarjeta ya calculados: evita 10 exists() y prefs por celda al desplazar. */
+    private final java.util.Map<String, String> gameInfoCache = new java.util.HashMap<>();
+    private final java.util.Map<String, Boolean> favoriteCache = new java.util.HashMap<>();
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -132,7 +136,12 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         int cores = Runtime.getRuntime().availableProcessors();
         if (cores > 0 && cores <= 4) threads = Math.min(threads, 2);
-        coverExec = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        // Cola acotada: desplazar una biblioteca enorme no acumula cientos
+        // de decodificaciones viejas que gastan batería y memoria.
+        coverExec = new java.util.concurrent.ThreadPoolExecutor(threads, threads,
+                30, java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.LinkedBlockingQueue<>(96),
+                new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
         coverCache = new android.util.LruCache<String, Bitmap>(cacheMb * 1024 * 1024) {
             @Override protected int sizeOf(String key, Bitmap bmp) {
                 return bmp.getByteCount();
@@ -151,6 +160,8 @@ public class MainActivity extends Activity {
 
     @Override public void onConfigurationChanged(android.content.res.Configuration cfg) {
         super.onConfigurationChanged(cfg);
+        // Al girar no perder lo escrito en búsqueda aunque aún no se pulse Buscar.
+        if (searchInput != null) searchQuery = searchInput.getText().toString().trim();
         // Tablet, plegable, TV o giro: reconstruir biblioteca sin perder
         // búsqueda/filtros (viven en prefs/campos, no en la vista).
         if (prefs != null) buildUi();
@@ -298,7 +309,7 @@ public class MainActivity extends Activity {
 
     private int fondo() { return Prefs.TEMA_FONDO[prefs.tema()]; }
     private int acento() { return Prefs.TEMA_ACENTO[prefs.tema()]; }
-    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
 
     private void updateScanUi() {
@@ -337,9 +348,21 @@ public class MainActivity extends Activity {
     }
 
     private String gameInfoLine(File rom) {
-        return systemLabel(rom) + " · " + formatPlayTime(prefs.segundos(rom.getName()))
+        String cached = gameInfoCache.get(rom.getName());
+        if (cached != null) return cached;
+        String info = systemLabel(rom) + " · " + formatPlayTime(prefs.segundos(rom.getName()))
                 + " · " + stateCount(rom) + "/10 estados"
                 + (hasSav(rom) ? " · partida .sav ✓" : "");
+        gameInfoCache.put(rom.getName(), info);
+        return info;
+    }
+
+    private boolean isFavorite(File rom) {
+        Boolean cached = favoriteCache.get(rom.getName());
+        if (cached != null) return cached;
+        boolean favorite = prefs.favorito(rom.getName());
+        favoriteCache.put(rom.getName(), favorite);
+        return favorite;
     }
 
     private File mostRecentRom() {
@@ -391,11 +414,14 @@ public class MainActivity extends Activity {
             name.setTextColor(Color.WHITE); name.setTextSize(19);
             name.setTypeface(null, android.graphics.Typeface.BOLD);
             name.setMaxLines(2);
+            name.setLineSpacing(0, 1.08f);
             name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             texts.addView(name);
             TextView info = new TextView(this);
             info.setText(gameInfoLine(recent));
             info.setTextColor(0xFFDDDDDD); info.setTextSize(14); info.setMaxLines(2);
+            info.setLineSpacing(0, 1.08f);
+            info.setEllipsize(android.text.TextUtils.TruncateAt.END);
             texts.addView(info);
             card.addView(texts, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -455,7 +481,9 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(16), 0, dp(16), dp(10));
         android.widget.EditText input = new android.widget.EditText(this);
+        searchInput = input;
         input.setHint("Buscar nombre, etiqueta, colección o sistema…");
+        input.setContentDescription("Buscar en la biblioteca");
         input.setText(searchQuery);
         input.setSingleLine(true);
         input.setTextColor(Color.WHITE);
@@ -515,6 +543,8 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         title.setText("🍊 Orange GBA");
         title.setTextColor(Color.WHITE);
         title.setTextSize(24);
+        title.setMaxLines(2);
+        title.setLineSpacing(0, 1.05f);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Button settings = chip("⚙ Ajustes");
@@ -524,6 +554,8 @@ Compat.applyInsets(root, 0, 0, 0, 0);
 
         subtitle = new TextView(this);
         subtitle.setTextColor(0xFFBBBBBB); subtitle.setTextSize(13);
+        subtitle.setMaxLines(3);
+        subtitle.setLineSpacing(0, 1.12f);
         subtitle.setPadding(dp(16), 0, dp(16), dp(10));
         root.addView(subtitle);
         root.addView(buildHomeSection());
@@ -713,8 +745,11 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         root.addView(emptyScan, emptyScanLp);
 
         grid = new GridView(this);
-        if (prefs.vista() == 2) grid.setNumColumns(2);
-        else { grid.setNumColumns(GridView.AUTO_FIT); grid.setColumnWidth(dp(124)); }
+        grid.setNumColumns(GridView.AUTO_FIT);
+        // Grande también se adapta a horizontal/tablet/plegable, sin forzar 2 columnas.
+        grid.setColumnWidth(dp(prefs.vista() == 2 ? 176 : 124));
+        grid.setFastScrollEnabled(true);
+        grid.setSmoothScrollbarEnabled(true);
         grid.setPadding(dp(10), 0, dp(10), dp(16));
         grid.setClipToPadding(false);
         grid.setHorizontalSpacing(dp(10)); grid.setVerticalSpacing(dp(12));
@@ -723,6 +758,8 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         list = new ListView(this);
+        list.setFastScrollEnabled(true);
+        list.setSmoothScrollbarEnabled(true);
         list.setDividerHeight(dp(1));
         list.setPadding(dp(10), 0, dp(10), dp(16));
         list.setClipToPadding(false);
@@ -760,6 +797,11 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         Button b = new Button(this);
         b.setText(text); b.setTextColor(Color.WHITE); b.setTextSize(14);
         b.setAllCaps(false);
+        b.setMaxLines(2);
+        b.setLineSpacing(0, 1.05f);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        b.setMinWidth(dp(48));
+        b.setFocusable(true);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(acento()); bg.setCornerRadius(dp(20));
         b.setBackground(bg);
@@ -789,6 +831,8 @@ Compat.applyInsets(root, 0, 0, 0, 0);
     }
 
     private void refresh() {
+        gameInfoCache.clear();
+        favoriteCache.clear();
         File[] files = romDir.listFiles((d, n) -> {
             String s = n.toLowerCase(java.util.Locale.ROOT);
             return s.endsWith(".gba") || s.endsWith(".gb") || s.endsWith(".gbc") || s.endsWith(".sgb");
@@ -858,8 +902,11 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         if (grid != null) grid.setVisibility(isList || roms.isEmpty() ? View.GONE : View.VISIBLE);
         if (list != null) list.setVisibility(isList && !roms.isEmpty() ? View.VISIBLE : View.GONE);
         if (empty != null) empty.setVisibility(roms.isEmpty() ? View.VISIBLE : View.GONE);
-        if (grid != null && grid.getAdapter() != null) ((BaseAdapter) grid.getAdapter()).notifyDataSetChanged();
-        if (list != null && list.getAdapter() != null) ((BaseAdapter) list.getAdapter()).notifyDataSetChanged();
+        // Solo se repinta la vista visible; la oculta no gasta batería.
+        if (isList && list != null && list.getAdapter() != null)
+            ((BaseAdapter) list.getAdapter()).notifyDataSetChanged();
+        else if (grid != null && grid.getAdapter() != null)
+            ((BaseAdapter) grid.getAdapter()).notifyDataSetChanged();
         generateMissingCovers(files);
     }
 
@@ -869,9 +916,14 @@ Compat.applyInsets(root, 0, 0, 0, 0);
         java.util.List<File> missing = new ArrayList<>();
         if (files != null) for (File f : files) if (!coverFile(f).exists()) missing.add(f);
         if (missing.isEmpty()) return;
+        // Lote acotado por apertura: una biblioteca enorme no genera cientos
+        // de PNG (ni peticiones online) de golpe; el resto sigue al volver.
+        if (missing.size() > 32) missing = new ArrayList<>(missing.subList(0, 32));
         coversGenerating = true;
+        java.util.List<File> batch = missing;
         new Thread(() -> {
-            for (File rom : missing) {
+            for (File rom : batch) {
+                if (isFinishing() || isDestroyed()) break;
                 Bitmap cover = prefs.caratulasOnline() ? fetchOnlineCover(rom) : null;
                 if (cover == null) cover = generatedCover(rom, 400, 500);
                 writeCoverPng(rom, cover);
@@ -911,7 +963,7 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                         new java.net.URL(url).openConnection();
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "OrangeGBA/1.22");
+                c.setRequestProperty("User-Agent", "OrangeGBA/1.23");
                 if (c.getResponseCode() != 200) { c.disconnect(); continue; }
                 try (InputStream in = c.getInputStream()) {
                     Bitmap bmp = BitmapFactory.decodeStream(in);
@@ -985,7 +1037,10 @@ Compat.applyInsets(root, 0, 0, 0, 0);
     private void loadCoverAsync(File rom, int w, int h, String key, ImageView target) {
         synchronized (coversWaiting) {
             java.util.List<ImageView> waiting = coversWaiting.get(key);
-            if (waiting != null) { waiting.add(target); return; }
+            if (waiting != null) {
+                if (!waiting.contains(target) && waiting.size() < 8) waiting.add(target);
+                return;
+            }
             waiting = new ArrayList<>();
             waiting.add(target);
             coversWaiting.put(key, waiting);
@@ -1048,7 +1103,8 @@ Compat.applyInsets(root, 0, 0, 0, 0);
     private class RomAdapter extends BaseAdapter {
         @Override public int getCount() { return roms.size(); }
         @Override public Object getItem(int i) { return roms.get(i); }
-        @Override public long getItemId(int i) { return i; }
+        @Override public long getItemId(int i) { return roms.get(i).getName().hashCode(); }
+        @Override public boolean hasStableIds() { return true; }
         private class Holder {
             LinearLayout cell; ImageView img; TextView label; TextView info; Button menu; boolean isList;
         }
@@ -1117,7 +1173,7 @@ Compat.applyInsets(root, 0, 0, 0, 0);
                 loadCoverAsync(rom, bw, bh, key, holder.img);
             }
             holder.img.setContentDescription("Carátula de " + displayName(rom));
-            holder.label.setText((prefs.favorito(rom.getName()) ? "★ " : "") + displayName(rom));
+            holder.label.setText((isFavorite(rom) ? "★ " : "") + displayName(rom));
             holder.label.setTextSize(isList ? 16 : 13);
             holder.label.setGravity(isList ? Gravity.START : Gravity.CENTER);
             holder.info.setText(gameInfoLine(rom));
@@ -1125,7 +1181,7 @@ Compat.applyInsets(root, 0, 0, 0, 0);
             holder.menu.setContentDescription("Opciones de " + displayName(rom));
             holder.menu.setOnClickListener(v -> romMenu(rom));
             holder.cell.setContentDescription(displayName(rom)
-                    + (prefs.favorito(rom.getName()) ? ", favorito" : "")
+                    + (isFavorite(rom) ? ", favorito" : "")
                     + ". Toca para jugar, mantén presionado para opciones");
             holder.cell.setFocusable(true);
             holder.cell.setMinimumHeight(dp(isList ? 84 : 48));

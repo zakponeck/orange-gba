@@ -209,6 +209,7 @@ public class EmulatorActivity extends Activity {
 
         fpsView = new TextView(this);
         fpsView.setTextColor(Color.WHITE); fpsView.setTextSize(13);
+        fpsView.setMaxLines(2); fpsView.setLineSpacing(0, 1.05f);
         fpsView.setBackgroundColor(0x66000000); fpsView.setPadding(dp(8), dp(4), dp(8), dp(4));
         fpsView.setVisibility(prefs.opcion("showFps", false) ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
@@ -216,6 +217,7 @@ public class EmulatorActivity extends Activity {
         flp.gravity = Gravity.TOP | Gravity.LEFT; flp.leftMargin = dp(8); flp.topMargin = dp(8);
         root.addView(fpsView, flp);
         rootView = root;
+        applySafeInsets(root, top, flp);
         // Al girar (sensor/giroscopio) Android cambia el tamaño sin recrear la
         // actividad: recalcular con el tamaño REAL nuevo en cada layout, no
         // con el anterior (eso dejaba el juego diminuto en una esquina).
@@ -229,7 +231,7 @@ public class EmulatorActivity extends Activity {
         startEmulation();
     }
 
-    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     private boolean isVertical() {
         // La carcasa sigue el tamaño real de la ventana: durante el giro la
@@ -296,6 +298,30 @@ public class EmulatorActivity extends Activity {
         } finally {
             relayouting = false;
         }
+    }
+
+    /** Menú/FPS fuera de notch y barras, también al girar o en plegables. */
+    private void applySafeInsets(FrameLayout root, LinearLayout top,
+                                 FrameLayout.LayoutParams fpsLp) {
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int l, t, r;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars()
+                                | android.view.WindowInsets.Type.displayCutout());
+                l = bars.left; t = bars.top; r = bars.right;
+            } else {
+                l = insets.getSystemWindowInsetLeft();
+                t = insets.getSystemWindowInsetTop();
+                r = insets.getSystemWindowInsetRight();
+            }
+            top.setPadding(dp(8) + l, dp(8) + t, dp(8) + r, 0);
+            fpsLp.leftMargin = dp(8) + l;
+            fpsLp.topMargin = dp(8) + t;
+            if (fpsView != null) fpsView.setLayoutParams(fpsLp);
+            return insets;
+        });
+        root.requestApplyInsets();
     }
 
     private Button smallButton(String text, String descripcion) {
@@ -579,7 +605,9 @@ public class EmulatorActivity extends Activity {
             int wh;
             int audioCount = 0;
             synchronized (coreLock) {
-                if (frameCounter % 60 == 0) cachedRendimiento = rendimientoActual();
+                // Perfil de rendimiento: revisar cada 10 s basta; leer prefs
+                // cada segundo en el hilo del núcleo solo gastaba batería.
+                if (frameCounter % 600 == 0) cachedRendimiento = rendimientoActual();
                 int framesThisTick = speed() >= 1 ? (int) speed() : 1;
                 for (int i = 0; i < framesThisTick; i++) {
                     frameCounter++;
@@ -2088,6 +2116,9 @@ public class EmulatorActivity extends Activity {
         private float radius(Btn b) {
             float mult = prefs.opcion("botonesGrandes", false) ? 1.35f : 1f;
             float r = dp(b.r) * prefs.tamanoBotones() / 100f * b.scale * mult;
+            // Objetivo táctil mínimo de 48 dp de alto, aunque se pida chico:
+            // círculo = diámetro 48; rectangular = 2 x 0.75r = 48.
+            r = Math.max(r, dp(b.rect ? 32 : 24));
             // Tope por pantalla: aunque se pida enorme, el botón completo cabe
             // (antes el centro se limitaba a 3%-97% y al crecer se borraba un lado).
             if (getWidth() > 0 && getHeight() > 0) {
@@ -2185,8 +2216,24 @@ public class EmulatorActivity extends Activity {
                 }
             }
             if (editMode) {
-                textPaint.setColor(Color.WHITE); textPaint.setAlpha(230); textPaint.setTextSize(dp(15));
-                canvas.drawText("Arrastra botón · pellizca botón o vacío (todos)", getWidth() / 2f, dp(28), textPaint);
+                String hint = "Arrastra botón · pellizca botón o vacío (todos)";
+                textPaint.setColor(Color.WHITE); textPaint.setAlpha(255);
+                float size = dp(15);
+                textPaint.setTextSize(size);
+                float maxWidth = Math.max(dp(80), getWidth() - dp(32));
+                float measured = textPaint.measureText(hint);
+                if (measured > maxWidth) {
+                    size = Math.max(dp(11), size * maxWidth / measured);
+                    textPaint.setTextSize(size);
+                    measured = textPaint.measureText(hint);
+                }
+                float cx = getWidth() / 2f, cy = dp(28);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xB3000000); paint.setAlpha(179);
+                editRect.set(cx - measured / 2f - dp(10), cy - size - dp(6),
+                        cx + measured / 2f + dp(10), cy + dp(8));
+                canvas.drawRoundRect(editRect, dp(12), dp(12), paint);
+                canvas.drawText(hint, cx, cy, textPaint);
             }
         }
 

@@ -23,6 +23,25 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.23 (pulido)
+
+- **Biblioteca más fluida**: datos de cada tarjeta cacheados al desplazar,
+  solo se repinta la vista visible, IDs estables, desplazamiento rápido y
+  cuadrícula grande adaptable a horizontal/tablet/plegable (ya no fuerza
+  2 columnas). Al girar se conserva lo escrito en búsqueda.
+- **Batería/memoria**: cola de carátulas acotada y generación de portadas
+  faltantes en lotes de 32 por apertura, sin cientos de PNG/peticiones de
+  golpe en bibliotecas enormes.
+- **Controles 48 dp**: ningún botón táctil baja de 48 dp de alto aunque se
+  pida tamaño chico (salvo pantalla demasiado pequeña), sin perder mover,
+  pellizcar, perfiles ni el límite anti-recorte. La ayuda del editor cabe
+  completa en pantallas estrechas con fondo legible.
+- **Texto e insets**: chips/título/subtítulo con líneas y espaciado legibles,
+  objetivos mínimos de 48 dp y menú/FPS del juego fuera de notch y barras
+  al girar. Perfil de rendimiento revisado cada 10 s en vez de cada segundo.
+- Sobre la v1.22 universal (arm64/armeabi-v7a/x86_64/x86, Android 7+).
+  Núcleo mGBA de Jeffrey Pfau (endrift) acreditado, MPL-2.0; sin juegos ni BIOS.
+
 ## Novedades 1.22
 
 - **Volumen propio por juego** en ☰ → Volumen: deslizador y silencio
