@@ -1063,7 +1063,7 @@ public class MainActivity extends Activity {
     /** Versión real instalada (nunca queda vieja en los créditos). */
     private String appVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (Exception e) { return "1.31"; }
+        catch (Exception e) { return "1.32"; }
     }
 
     @Override protected void onDestroy() {

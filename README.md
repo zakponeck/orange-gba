@@ -23,6 +23,13 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.32
+
+- **↺ Reiniciar juego visible arriba** en el menú en juego, justo tras
+  Guardar/Cargar estado, con confirmación: conserva tu partida (.sav) y
+  tus estados guardados; el progreso no guardado se pierde. Reinicia sin
+  cerrar la app y limpia rewind y botones presionados.
+
 ## Novedades 1.31 (pulido)
 
 - **Arranque más ligero**: la barra lateral (30+ botones) se construye al

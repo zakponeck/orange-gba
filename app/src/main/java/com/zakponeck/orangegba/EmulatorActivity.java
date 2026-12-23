@@ -1478,12 +1478,12 @@ public class EmulatorActivity extends Activity {
                 "⏩ Velocidad: " + speedLabel() + " (cámara lenta x0.25/x0.5 y avance x2/x4/x8)",
                 "↶ Rebobinar 5 segundos",
                 "💾 Guardar estado", "📂 Cargar estado",
+                "↺ Reiniciar juego",
                 "📸 Captura de pantalla",
                 recording ? "⏹ Detener grabación GIF" : "🎞 Grabar GIF corto",
                 "✨ Trucos",
                 "📺 Filtro: " + Prefs.FILTROS[prefs.filtroPantalla()],
                 controls != null && controls.editMode ? "✔ Terminar de mover botones" : "🎛 Controles: mover, tamaño y opacidad",
-                "↺ Reiniciar juego",
                 "🕹 Estilo de botones: " + Prefs.ESTILOS_BOTON[prefs.estiloBoton()],
                 "🔘 Tamaño de botones: " + Prefs.TAMANOS_BOTONES[prefs.tamanoPreset()],
                 "📐 Pantalla: " + Prefs.ESCALA_PANTALLA[prefs.escalaPantalla()],
@@ -1521,10 +1521,10 @@ public class EmulatorActivity extends Activity {
                         case 2: rewindSeconds(5); paused = wasPaused; break;
                         case 3: chooseSlot(true, wasPaused); break;
                         case 4: chooseSlot(false, wasPaused); break;
-                        case 5: screenshot(wasPaused); break;
-                        case 6: toggleRecording(wasPaused); break;
-                        case 7: showCheats(wasPaused); break;
-                        case 8:
+                        case 6: screenshot(wasPaused); break;
+                        case 7: toggleRecording(wasPaused); break;
+                        case 8: showCheats(wasPaused); break;
+                        case 9:
                             new AlertDialog.Builder(this).setTitle("Filtro de pantalla")
                                     .setSingleChoiceItems(Prefs.FILTROS, prefs.filtroPantalla(),
                                             (dd, ww) -> {
@@ -1535,7 +1535,7 @@ public class EmulatorActivity extends Activity {
                                             })
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
                             break;
-                        case 9:
+                        case 10:
                             if (controls != null && controls.editMode) {
                                 controls.setEditMode(false);
                                 toast("Botones guardados");
@@ -1544,14 +1544,15 @@ public class EmulatorActivity extends Activity {
                                 showControlsDialog(wasPaused);
                             }
                             break;
-                        case 10:
+                        case 5:
                             new AlertDialog.Builder(this)
                                     .setTitle("Reiniciar juego")
-                                    .setMessage("El juego vuelve a empezar desde cero. "
-                                            + "Tu partida guardada (.sav) no se borra, "
+                                    .setMessage("El juego vuelve a empezar desde cero sin cerrar la app. "
+                                            + "Tu partida guardada (.sav) y tus estados guardados se conservan, "
                                             + "pero el progreso no guardado se pierde.")
                                     .setPositiveButton("Reiniciar", (dd, ww) -> {
                                         synchronized (coreLock) {
+                                            if (controls != null) controls.releaseAll();
                                             Native.reset(); rewindStates.clear();
                                         }
                                         paused = wasPaused;
