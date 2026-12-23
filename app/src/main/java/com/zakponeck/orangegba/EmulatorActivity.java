@@ -743,6 +743,7 @@ public class EmulatorActivity extends Activity {
             case 5: top = 0xFF7A2E00; bottom = 0xFF1A0D04; accent = 0xFFFFA726; break; // Degradado naranja
             case 6: top = 0xFF0D2B52; bottom = 0xFF04101F; accent = 0xFF42A5F5; break; // Degradado azul
             case 7: top = 0xFF2A1745; bottom = 0xFF0B1026; accent = 0xFFCE93D8; break; // Arcoíris suave
+            case 8: top = 0xFFFF9E3D; bottom = 0xFF7A2E00; accent = 0xFFFFE0B2; break; // 3D cristal
             default: top = 0xFF241407; bottom = 0xFF0D0703; accent = 0xFFFF7A00; break;
         }
         paint.setShader(new LinearGradient(0, 0, 0, h, top, bottom, Shader.TileMode.CLAMP));
@@ -833,7 +834,20 @@ public class EmulatorActivity extends Activity {
             case 2: bodyTop = 0xE60A1626; bodyBottom = 0xE602060C; panel = 0xCC0D2238; accent = 0xFF00E5FF; label = 0xFFB3E5FC; break;
             case 3: bodyTop = 0xE6B8BABD; bodyBottom = 0xE66E7074; panel = 0xCC9A9CA0; accent = 0xFF263238; label = 0xFF263238; break;
             case 4: bodyTop = 0xBFE3F2FD; bodyBottom = 0xBF7FB2D9; panel = 0xA6BBDEFB; accent = 0xFF0277BD; label = 0xFF01466B; break;
+            case 5: bodyTop = 0xF2FF9E3D; bodyBottom = 0xF2B34700; panel = 0xE6E65100; accent = 0xFFFFE0B2; label = 0xFFFFFFFF; break; // 3D Orange cristal
+            case 6: bodyTop = 0xF21C2733; bodyBottom = 0xF2050A10; panel = 0xE6111B26; accent = 0xFF00E5FF; label = 0xFFB3E5FC; break; // 3D Neón carbono
+            case 7: bodyTop = 0xF2F3E5C3; bodyBottom = 0xF2C9B083; panel = 0xE6E7D3A8; accent = 0xFF8D6E63; label = 0xFF4E342E; break; // 3D Retro crema
             default: bodyTop = 0xE63A2412; bodyBottom = 0xE6140B05; panel = 0xCC2A1A0D; accent = 0xFFFF7A00; label = 0xFFFFCC80; break;
+        }
+        boolean skin3d = style >= 5 && style <= 7;
+        if (skin3d) {
+            // Sombra proyectada del cuerpo: capas desplazadas hacia abajo.
+            paint.setStyle(Paint.Style.FILL);
+            for (int i = 5; i >= 1; i--) {
+                paint.setColor(0x18000000);
+                canvas.drawRoundRect(dp(6), dp(6) + i * dp(2), w - dp(6), h - dp(6) + i * dp(2),
+                        dp(30), dp(30), paint);
+            }
         }
         paint.setShader(new LinearGradient(0, 0, 0, h, bodyTop, bodyBottom, Shader.TileMode.CLAMP));
         paint.setStyle(Paint.Style.FILL);
@@ -874,6 +888,50 @@ public class EmulatorActivity extends Activity {
                 dp(18), dp(18), paint);
         paint.setAlpha(255);
 
+        if (skin3d) {
+            // Biselado 3D: luz arriba/izquierda, sombra abajo/derecha,
+            // brillo diagonal de cristal y paneles con relieve.
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2, dp(3)));
+            paint.setColor(0x66FFFFFF);
+            canvas.drawArc(dp(8), dp(8), w - dp(8), h - dp(8), 150, 150, false, paint);
+            paint.setColor(0x55000000);
+            canvas.drawArc(dp(8), dp(8), w - dp(8), h - dp(8), -30, 150, false, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new LinearGradient(0, 0, w, h,
+                    new int[]{0x38FFFFFF, 0x00FFFFFF, 0x14FFFFFF, 0x00FFFFFF},
+                    new float[]{0f, 0.38f, 0.55f, 0.8f}, Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(dp(6), dp(6), w - dp(6), h - dp(6), dp(30), dp(30), paint);
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1, dp(2)));
+            paint.setColor(0x44FFFFFF);
+            canvas.drawRoundRect(dp(16), dp(18), side - dp(10), h - dp(18), dp(22), dp(22), paint);
+            canvas.drawRoundRect(w - side + dp(10), dp(18), w - dp(16), h - dp(18), dp(22), dp(22), paint);
+            paint.setColor(0x44000000);
+            canvas.drawRoundRect(dp(13), dp(15), side - dp(7), h - dp(15), dp(24), dp(24), paint);
+            canvas.drawRoundRect(w - side + dp(7), dp(15), w - dp(13), h - dp(15), dp(24), dp(24), paint);
+            // Bisel de pantalla elevado: marco exterior claro + interior oscuro.
+            paint.setColor(0x55FFFFFF);
+            canvas.drawRoundRect(game.left - bezel - dp(3), game.top - bezel - dp(3),
+                    game.right + bezel + dp(3), game.bottom + bezel + dp(3), dp(20), dp(20), paint);
+            paint.setColor(0x66000000);
+            canvas.drawRoundRect(game.left - dp(3), game.top - dp(3),
+                    game.right + dp(3), game.bottom + dp(3), dp(12), dp(12), paint);
+            // Rejilla de bocina con agujeros (panel derecho abajo).
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x55000000);
+            for (int row = 0; row < 4; row++)
+                for (int col = 0; col < 6; col++)
+                    canvas.drawCircle(w - side + dp(34) + col * dp(11),
+                            h - dp(96) + row * dp(11), Math.max(1.5f, dp(2)), paint);
+            paint.setColor(0x33FFFFFF);
+            for (int row = 0; row < 4; row++)
+                for (int col = 0; col < 6; col++)
+                    canvas.drawCircle(w - side + dp(33) + col * dp(11),
+                            h - dp(97) + row * dp(11), Math.max(1f, dp(1)), paint);
+        }
+
         // LED de encendido y tornillos de carcasa.
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(0xFF00E676);
@@ -881,6 +939,16 @@ public class EmulatorActivity extends Activity {
         paint.setColor(0x66FFFFFF);
         float[][] screws = {{dp(24), dp(28)}, {w - dp(24), dp(28)}, {dp(24), h - dp(28)}, {w - dp(24), h - dp(28)}};
         for (float[] screw : screws) canvas.drawCircle(screw[0], screw[1], Math.max(2, dp(3)), paint);
+        if (skin3d) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1, dp(1)));
+            paint.setColor(0x88000000);
+            for (float[] screw : screws) {
+                canvas.drawLine(screw[0] - dp(3), screw[1], screw[0] + dp(3), screw[1], paint);
+                canvas.drawLine(screw[0], screw[1] - dp(3), screw[0], screw[1] + dp(3), paint);
+            }
+            paint.setStyle(Paint.Style.FILL);
+        }
 
         // Bocina: ranuras en la parte baja de ambos paneles.
         paint.setColor(label); paint.setAlpha(120);
@@ -1438,7 +1506,7 @@ public class EmulatorActivity extends Activity {
                 tvPresentation != null ? "📺 Apagar pantalla externa/TV"
                         : "📺 Pantalla externa / TV (HDMI o transmitir)",
                 "🌙 Ejecutar script Lua de este juego",
-                "🔎 OCR de pantalla (Lens / app OCR)",
+                "🔎 OCR interno de pantalla (ML Kit)",
                 "🏆 RetroAchievements de este juego",
                 "🚪 Salir (guarda partida y estado)"};
         new AlertDialog.Builder(this)
@@ -1661,6 +1729,51 @@ public class EmulatorActivity extends Activity {
         synchronized (bitmapLock) { shot = bitmap == null ? null : bitmap.copy(Bitmap.Config.ARGB_8888, false); }
         if (shot == null) { toast("Sin imagen todavía"); paused = wasPaused; return; }
         Bitmap big = Bitmap.createScaledBitmap(shot, shot.getWidth() * 4, shot.getHeight() * 4, false);
+        toast("🔎 OCR interno leyendo pantalla…");
+        try {
+            com.google.mlkit.vision.text.TextRecognizer recognizer =
+                    com.google.mlkit.vision.text.TextRecognition.getClient(
+                            com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS);
+            com.google.mlkit.vision.common.InputImage image =
+                    com.google.mlkit.vision.common.InputImage.fromBitmap(big, 0);
+            recognizer.process(image)
+                    .addOnSuccessListener(text -> {
+                        String result = text.getText() == null ? "" : text.getText().trim();
+                        if (result.isEmpty()) {
+                            ocrFallback(big, wasPaused,
+                                    "ML Kit no encontró texto legible en esta pantalla.");
+                            return;
+                        }
+                        new AlertDialog.Builder(this)
+                                .setTitle("🔎 OCR interno (ML Kit)")
+                                .setMessage(result)
+                                .setPositiveButton("Copiar texto", (d, w) -> {
+                                    android.content.ClipboardManager cm =
+                                            (android.content.ClipboardManager)
+                                                    getSystemService(Context.CLIPBOARD_SERVICE);
+                                    if (cm != null) cm.setPrimaryClip(
+                                            android.content.ClipData.newPlainText("OCR Orange GBA", result));
+                                    toast("Texto copiado; pégalo en el traductor offline");
+                                    paused = wasPaused;
+                                })
+                                .setNeutralButton("Abrir con Lens", (d, w) ->
+                                        ocrFallback(big, wasPaused, null))
+                                .setNegativeButton("Cerrar", (d, w) -> paused = wasPaused)
+                                .setOnCancelListener(d -> paused = wasPaused)
+                                .show();
+                    })
+                    .addOnFailureListener(e -> ocrFallback(big, wasPaused,
+                            "OCR interno no disponible todavía (el modelo se descarga una vez "
+                                    + "por Google Play Services): " + e.getMessage()))
+                    .addOnCompleteListener(task -> recognizer.close());
+        } catch (Throwable t) {
+            ocrFallback(big, wasPaused, "OCR interno no disponible: " + t.getMessage());
+        }
+    }
+
+    /** Respaldo OCR: compartir la captura ampliada a Lens u otra app OCR. */
+    private void ocrFallback(Bitmap big, boolean wasPaused, String reason) {
+        if (reason != null) toast(reason);
         new Thread(() -> {
             try {
                 File f = new File(getCacheDir(), "pantalla.png");
@@ -1668,7 +1781,6 @@ public class EmulatorActivity extends Activity {
                     big.compress(Bitmap.CompressFormat.PNG, 100, out);
                 }
                 Uri uri = Uri.parse("content://" + getPackageName() + ".fileprovider/" + f.getName());
-                // SimpleFileProvider sirve desde cacheDir por nombre
                 Intent i = new Intent(Intent.ACTION_SEND);
                 i.setType("image/png");
                 i.putExtra(Intent.EXTRA_STREAM, uri);
@@ -1994,6 +2106,7 @@ public class EmulatorActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        RaClient.stopWatch();
         if (tvPresentation != null) {
             try { tvPresentation.dismiss(); } catch (Exception ignored) {}
             tvPresentation = null; tvScreen = null;

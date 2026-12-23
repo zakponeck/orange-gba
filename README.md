@@ -23,6 +23,35 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.28
+
+- **Importar ROM/ZIP ya se ve**: al importar (ZIP, 7z, RAR o ROM suelta) la
+  biblioteca cambia sola a «Todos», limpia búsqueda y filtros de sistema,
+  colección y etiqueta (Recientes ocultaba las nunca jugadas), avisa con el
+  nombre si es nueva o si ya existía, y desplaza/resalta la ROM importada.
+- **Diseño compacto premium**: biblioteca arriba, sin filas de menú tapando
+  las portadas; todo el menú (buscar, filtros, continuar, escaneo,
+  multijugador, WiFi, Tercera ronda, logros, estadísticas y ajustes) vive
+  en la barra lateral deslizable (☰), que se cierra al elegir, con ✕,
+  tocando fuera o con Atrás. Botones neutros translúcidos, sin cuadros
+  naranjas ni botones enormes.
+- **Link internet 3-4 jugadores GBA** con código de sala (anfitrión relay),
+  además del netplay de 2 jugadores.
+- **Nube directa Dropbox/OneDrive** con tu propio Client ID OAuth gratuito
+  (PKCE, tokens cifrados en el teléfono; sin contraseñas de nube). Drive
+  sigue por carpeta del sistema. WebDAV y Sender se conservan.
+- **OCR interno ML Kit** en el juego: el modelo se descarga una vez por
+  Google Play Services y luego funciona offline; Google Lens de respaldo.
+- **RetroAchievements corregido**: progreso/puntos/hardcore del juego y
+  vigilancia de memoria con el mapa físico RA (IWRAM/EWRAM/SRAM); aviso
+  local, sin desbloqueo en servidor (exige rcheevos oficial).
+- **Skins 3D** pseudo-3D (Orange cristal, Neón carbono, Retro crema) con
+  relieve, brillo, sombras, tornillos y rejilla de bocina, más relleno
+  «3D cristal».
+- Créditos: Brandon Alberto Mendoza Morales (zakponeck),
+  vargvikernes05@gmail.com y núcleo mGBA de Jeffrey Pfau (endrift)
+  acreditado, MPL-2.0. Sin juegos ni BIOS.
+
 ## Novedades 1.27 (pulido)
 
 - **Búsqueda en vivo** en la biblioteca (300 ms tras dejar de escribir, sin

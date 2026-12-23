@@ -148,14 +148,29 @@ public class ExtrasActivity extends Activity {
         return out;
     }
     private void netplaySection(){
-        title("🌐 Netplay con código de sala",19);
-        text("Sala para dos teléfonos: el anfitrión comparte código con su IP; el invitado lo pega. En internet el anfitrión debe abrir/reenvi­ar TCP 47620 y UDP 47622 en su router, o usar VPN/Tailscale. Sin servidor central no hay sala pública automática.");
+        title("🌐 Netplay / Link internet 2-4 jugadores",19);
+        text("Sala para dos teléfonos (WiFi/Bluetooth) y link GBA de 3-4 teléfonos por WiFi/internet: el anfitrión comparte código con su IP; los invitados lo pegan. Cada teléfono simula todas las consolas con entradas deterministas (retraso fijo ~167 ms). En internet el anfitrión debe abrir/reenvi­ar TCP 47620 y UDP 47622 en su router, o usar VPN/Tailscale. Sin servidor central no hay sala pública automática; CGNAT sin VPN puede impedir entrar.");
         if(romFile==null){text("Abre Tercera ronda desde un juego para crear/unirte a una sala con esa ROM.");return;}
         EditText ip=input("IP pública o VPN del anfitrión",prefs.texto("netplayIp",""),false);
         button("🎟 Crear código de sala",v->{String host=ip.getText().toString().trim();if(!host.matches("\\d{1,3}(\\.\\d{1,3}){3}")){toast("Escribe IP válida");return;}prefs.set("netplayIp",host);String code=roomCode(host);status.setText("🎟 Código de sala: "+code+"\nCompártelo. Luego toca Crear sala.");});
         button("🌐 Crear sala (anfitrión)",v->{Intent i=new Intent(this,WifiActivity.class);i.putExtra("host",true);i.putExtra("rom",romFile.getAbsolutePath());i.putExtra("netplay",true);startActivity(i);});
         EditText code=input("Pega código de sala del anfitrión","",false);
-        button("🌐 Unirse con código",v->{String host=decodeRoom(code.getText().toString().trim());if(host==null){toast("Código inválido");return;}Intent i=new Intent(this,WifiActivity.class);i.putExtra("host",false);i.putExtra("rom",romFile.getAbsolutePath());i.putExtra("peerIp",host);i.putExtra("netplay",true);startActivity(i);});
+        button("🌐 Unirse con código (2 jugadores)",v->{String host=decodeRoom(code.getText().toString().trim());if(host==null){toast("Código inválido");return;}Intent i=new Intent(this,WifiActivity.class);i.putExtra("host",false);i.putExtra("rom",romFile.getAbsolutePath());i.putExtra("peerIp",host);i.putExtra("netplay",true);startActivity(i);});
+        if(romFile.getName().toLowerCase(Locale.ROOT).endsWith(".gba")){
+            button("🌐 Link internet 3 jugadores · Crear sala",v->startNetLink(true,3));
+            button("🌐 Link internet 4 jugadores · Crear sala",v->startNetLink(true,4));
+            button("🌐 Link internet 3-4 · Unirse con código de arriba",v->{
+                String[] decoded=NetLinkActivity.decodeRoom(code.getText().toString());
+                if(decoded==null){toast("Código/IP inválido");return;}
+                Intent i=new Intent(this,NetLinkActivity.class);i.putExtra("host",false);
+                i.putExtra("players",Integer.parseInt(decoded[1]));i.putExtra("peerIp",decoded[0]);
+                i.putExtra("rom",romFile.getAbsolutePath());startActivity(i);
+            });
+        } else text("Link 3-4 solo GBA; GB/GBC máximo 2 por hardware.");
+    }
+    private void startNetLink(boolean host,int players){
+        Intent i=new Intent(this,NetLinkActivity.class);i.putExtra("host",host);
+        i.putExtra("players",players);i.putExtra("rom",romFile.getAbsolutePath());startActivity(i);
     }
     private String roomCode(String ip){try{String[] p=ip.split("\\.");byte[] b=new byte[4];for(int i=0;i<4;i++)b[i]=(byte)Integer.parseInt(p[i]);return "OGB-"+Base64.encodeToString(b,Base64.NO_WRAP|Base64.URL_SAFE).replace("=","");}catch(Exception e){return "";}}
     private String decodeRoom(String code){try{if(code.toUpperCase(Locale.ROOT).startsWith("OGB-"))code=code.substring(4);byte[] b=Base64.decode(code,Base64.URL_SAFE);if(b.length!=4)return null;return (b[0]&255)+"."+(b[1]&255)+"."+(b[2]&255)+"."+(b[3]&255);}catch(Exception e){return null;}}
@@ -245,10 +260,18 @@ public class ExtrasActivity extends Activity {
         button("📤 Compartir respaldo (Sender / otra app)",v->shareBackup());
         toggle("☁ Nube automática: subir a WebDAV al abrir (máx. 1 vez/hora)","cloudAuto",false);
         button("☁ Subir ahora a WebDAV (nube)",v->{saveWebdav(url,user,pass);status.setText("Subiendo…");new Thread(()->{try{CloudSync.upload(this,prefs);runOnUiThread(()->status.setText("✅ Nube: respaldo subido"));}catch(Exception e){runOnUiThread(()->status.setText("❌ Nube: "+e.getMessage()));}}).start();});
-        text("Drive/Dropbox/OneDrive directos necesitan registrar tu propia app OAuth gratuita una vez (sin tarjeta). Mientras tanto: carpeta del sistema con la app de Drive, o WebDAV (Nextcloud/pCloud). Nunca pongas tu contraseña de la nube aquí.");
+        text("☁ Nube directa Dropbox/OneDrive: registra tu propia app OAuth gratuita una vez (sin tarjeta), pega su Client ID aquí y autoriza en el navegador. Redirect a registrar: orangegba://oauth/dropbox y orangegba://oauth/onedrive. Tokens cifrados en este teléfono; nunca pongas tu contraseña de la nube aquí. Drive directo no: Google exige redirect con tu Client ID invertido y no se puede declarar antes de conocerlo; Drive sigue por carpeta del sistema.");
+        EditText dropboxId=input("Client ID (App key) de tu app Dropbox",prefs.texto("dropboxClientId",""),false);
+        button(CloudOAuth.connected(this,CloudOAuth.DROPBOX)?"☁ Dropbox conectado · volver a autorizar":"☁ Conectar Dropbox directo",v->connectCloud(CloudOAuth.DROPBOX,dropboxId));
+        button("☁ Subir respaldo a Dropbox",v->cloudDirect(CloudOAuth.DROPBOX,true));
+        button("☁ Bajar respaldo de Dropbox",v->confirmCloudDownload(CloudOAuth.DROPBOX));
+        EditText onedriveId=input("Client ID de tu app OneDrive (Azure)",prefs.texto("onedriveClientId",""),false);
+        button(CloudOAuth.connected(this,CloudOAuth.ONEDRIVE)?"☁ OneDrive conectado · volver a autorizar":"☁ Conectar OneDrive directo",v->connectCloud(CloudOAuth.ONEDRIVE,onedriveId));
+        button("☁ Subir respaldo a OneDrive",v->cloudDirect(CloudOAuth.ONEDRIVE,true));
+        button("☁ Bajar respaldo de OneDrive",v->confirmCloudDownload(CloudOAuth.ONEDRIVE));
+        button("🔑 Registrar app en Dropbox (OAuth)",v->openUrl("https://www.dropbox.com/developers/apps"));
+        button("🔑 Registrar app en OneDrive/Azure (OAuth)",v->openUrl("https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"));
         button("🔑 Guía: registrar app en Google Drive (OAuth)",v->openUrl("https://console.cloud.google.com/apis/credentials"));
-        button("🔑 Guía: registrar app en Dropbox (OAuth)",v->openUrl("https://www.dropbox.com/developers/apps"));
-        button("🔑 Guía: registrar app en OneDrive (OAuth)",v->openUrl("https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"));
         button("🗂 Guardar versión local del respaldo",v->status.setText(saveLocalVersion()));
         button("🗂 Restaurar una versión local",v->restoreLocalVersion());
     }
@@ -263,6 +286,25 @@ public class ExtrasActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Restaurar versión local").setItems(names,(d,w)->new Thread(()->{try{saveLocalVersion();restoreBackupZip(f[w]);runOnUiThread(()->status.setText("✅ Versión restaurada: "+names[w]));}catch(Exception e){runOnUiThread(()->status.setText("❌ Restaurar: "+e.getMessage()));}}).start()).show();
     }
     private void saveWebdav(EditText u,EditText user,EditText p){prefs.set("webdavUrl",u.getText().toString().trim());prefs.set("webdavUser",user.getText().toString().trim());prefs.set("webdavPass",p.getText().toString());}
+    private void connectCloud(String provider,EditText idInput){
+        String clientId=idInput.getText().toString().trim();
+        if(clientId.isEmpty()){toast("Pega primero el Client ID de tu app registrada");return;}
+        try{openUrl(CloudOAuth.authorizeUrl(this,provider,clientId));status.setText("☁ Autoriza en el navegador; al volver quedará conectado.");}
+        catch(Exception e){status.setText("☁ No se pudo iniciar OAuth: "+e.getMessage());}
+    }
+    private void confirmCloudDownload(String provider){
+        new AlertDialog.Builder(this).setTitle("Bajar respaldo").setMessage("Reemplazará partidas/estados/carátulas actuales con los de la nube. Antes se guarda una versión local.")
+            .setPositiveButton("Bajar",(d,w)->cloudDirect(provider,false)).setNegativeButton("Cancelar",null).show();
+    }
+    private void cloudDirect(String provider,boolean upload){
+        String name=CloudOAuth.DROPBOX.equals(provider)?"Dropbox":"OneDrive";
+        status.setText(upload?"Subiendo respaldo a "+name+"…":"Bajando respaldo de "+name+"…");
+        new Thread(()->{try{
+            if(upload)CloudOAuth.upload(this,provider);
+            else{File zip=CloudOAuth.download(this,provider);saveLocalVersion();restoreBackupZip(zip);}
+            runOnUiThread(()->status.setText(upload?"✅ Respaldo subido a "+name:"✅ Respaldo bajado de "+name+" y restaurado"));
+        }catch(Exception e){runOnUiThread(()->status.setText("❌ "+name+": "+e.getMessage()));}}).start();
+    }
     private File makeBackupZip()throws Exception{
         File out=new File(getCacheDir(),"orange-gba-respaldo.zip");
         try(ZipOutputStream z=new ZipOutputStream(new FileOutputStream(out))){
@@ -315,18 +357,19 @@ public class ExtrasActivity extends Activity {
     }
     private void ocrSection(){
         title("🔎 OCR / traducir pantalla",19);
-        text("En el juego ☰ → OCR de pantalla: captura ampliada y se comparte a Google Lens u otra app OCR instalada; copias el texto y lo pegas en el Traductor offline de arriba. Sin modelo pesado ni subir tu partida: tú eliges la app.");
+        text("En el juego ☰ → OCR interno de pantalla: ML Kit lee la captura dentro de Orange GBA y te deja copiar el texto para el Traductor offline. El modelo se descarga una sola vez por Google Play Services (por eso el APK no crece ~30 MB) y después funciona offline. Si aún no está el modelo o no lee texto, se ofrece compartir a Google Lens u otra app OCR.");
         button("🔎 Abrir Google Lens (si está instalado)",v->{try{Intent i=getPackageManager().getLaunchIntentForPackage("com.google.ar.lens");if(i==null)throw new Exception();startActivity(i);}catch(Exception e){openUrl("https://lens.google.com/");}});
     }
     private void lookSection(){
         title("🎨 Skins y shaders",19);
-        String[] skins={"GBA clásica (morada)","GBA SP (vertical)","Game Boy Micro (compacta)","Orange (naranja)"};
-        int curTmp=3;try{curTmp=Integer.parseInt(prefs.texto("skin","3"));}catch(Exception ignored){} final int cur=Math.max(0,Math.min(3,curTmp));
+        String[] skins={"GBA clásica (morada)","GBA SP (vertical)","Game Boy Micro (compacta)","Orange (naranja)","3D Orange cristal","3D Neón carbono","3D Retro crema"};
+        int curTmp=3;try{curTmp=Integer.parseInt(prefs.texto("skin","3"));}catch(Exception ignored){} final int cur=Math.max(0,Math.min(skins.length-1,curTmp));
         button("🎮 Skin: "+skins[cur],v->new AlertDialog.Builder(this).setTitle("Skin de consola").setSingleChoiceItems(skins,cur,(d,w)->{
             prefs.set("skin",String.valueOf(w));
             if(w==0){prefs.set("orientacion",0);prefs.set("carcasaHorizontal",1);}
             else if(w==1){prefs.set("orientacion",1);}
             else if(w==2){prefs.set("orientacion",0);prefs.set("carcasaHorizontal",3);prefs.set("tamano",80);}
+            else if(w>=4){prefs.set("orientacion",0);prefs.set("carcasaHorizontal",w+1);prefs.set("marco",8);}
             else {prefs.set("orientacion",0);prefs.set("carcasaHorizontal",0);}
             d.dismiss();build();toast("Skin aplicada al abrir el juego");
         }).show());
@@ -355,7 +398,7 @@ public class ExtrasActivity extends Activity {
     }
     private void raSection(){
         title("🏆 RetroAchievements",19);
-        text("Consulta perfil/recientes y, en el juego ☰ → RetroAchievements, lista logros del juego y vigila memoria para avisarte localmente cuando una condición simple se cumple. Aviso local no desbloquea en el servidor RA (eso exige rcheevos en el núcleo); no te lo vendo como hecho.");
+        text("Consulta perfil/recientes y, en el juego ☰ → RetroAchievements, lista logros del juego con progreso/puntos/hardcore y vigila memoria (IWRAM/EWRAM/SRAM en su mapa físico) para avisarte localmente cuando una condición se cumple. Aviso local no desbloquea en el servidor RA: eso exige integrar rcheevos oficial en el núcleo y reimplementarlo a mano va contra sus reglas; no te lo vendo como hecho.");
         toggle("🏆 Modo hardcore RetroAchievements (preferencia)","raHardcore",false);
         EditText user=input("Usuario RetroAchievements",prefs.texto("raUser",""),false);
         EditText key=input("Clave API RetroAchievements",prefs.texto("raKey",""),false);key.setInputType(0x81);
@@ -375,12 +418,13 @@ public class ExtrasActivity extends Activity {
     }
     private void limitsSection(){
         title("ℹ Límites honestos de esta ronda",19);
-        text("• Printer GB y e-Reader GBA: sí, con drivers oficiales de mGBA (Multijugador → Printer/e-Reader). Link GBA 2-4 mismo teléfono; GB/GBC máximo 2 por hardware.\n"
+        text("• Printer GB y e-Reader GBA: sí, con drivers oficiales de mGBA (Multijugador → Printer/e-Reader). Link GBA 2-4 mismo teléfono y 3-4 teléfonos por WiFi/internet; GB/GBC máximo 2 por hardware.\n"
             +"• Lua: sí, LuaJ en caja de arena controla botones y lee RAM; no es el scripting interno de mGBA.\n"
-            +"• Netplay sala: código sí; en internet requiere reenviar TCP 47620 + UDP 47622 o VPN/Tailscale.\n"
-            +"• RetroAchievements: perfil, lista del juego y aviso local por memoria sí; desbloqueo en servidor no (exige rcheevos).\n"
-            +"• OCR: captura a Lens/app OCR + traductor offline sí; modelo OCR interno no, para no inflar el APK.\n"
-            +"• Nube: WebDAV automática/manual, carpeta Drive/SMB y Sender sí; Drive/Dropbox/OneDrive directos requieren tu registro OAuth gratuito.");
+            +"• Netplay sala: código sí; en internet requiere reenviar TCP 47620 + UDP 47622 o VPN/Tailscale; sin servidor central.\n"
+            +"• RetroAchievements: perfil, progreso/puntos del juego y aviso local por memoria sí; desbloqueo en servidor no (exige rcheevos oficial).\n"
+            +"• OCR interno ML Kit sí; modelo por Play Services una vez, luego offline; Lens queda de respaldo.\n"
+            +"• Nube directa Dropbox/OneDrive sí con tu Client ID OAuth gratuito; Drive por carpeta (redirect Google), WebDAV y Sender también.\n"
+            +"• Skins 3D: pseudo-3D con relieve/brillo/sombras en carcasa y relleno; no es modelo 3D real.");
     }
 
     @Override protected void onActivityResult(int req,int res,Intent data){

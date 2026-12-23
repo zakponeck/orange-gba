@@ -17,19 +17,27 @@ public class Prefs {
     public static final String[] SOLAR = {"sensor", "0", "2", "4", "6", "8", "10"};
     public static final String[] SOLAR_ETIQUETA = {"Sensor de luz del teléfono", "0 · oscuro", "2", "4", "6", "8", "10 · sol fuerte"};
     public static final String[] BIBLIOTECA = {"Todos", "Favoritos", "Recientes", "Más jugados"};
-    public static final String[] MARCOS = {"Sin relleno", "Ambiental del juego", "Consola clásica", "Neón oscuro", "Retro gris", "Degradado naranja", "Degradado azul", "Arcoíris suave"};
+    public static final String[] MARCOS = {"Sin relleno", "Ambiental del juego", "Consola clásica", "Neón oscuro", "Retro gris", "Degradado naranja", "Degradado azul", "Arcoíris suave", "3D cristal"};
     public static final String[] TAMANOS_BOTONES = {"Chico", "Mediano", "Grande", "Muy grande"};
     public static final int[] TAMANO_BOTONES_VALOR = {80, 100, 125, 150};
     public static final String[] ESCALA_PANTALLA = {"Original (con bandas)", "Estirar a pantalla completa", "Recortar y llenar"};
     public static final String[] RENDIMIENTO = {"Equilibrado", "Rendimiento", "Ahorro batería"};
     public static final String[] ORIENTACIONES = {"Horizontal", "Vertical (GBA SP)", "Automática (sensor)"};
-    public static final String[] CARCASAS_HORIZONTAL = {"Consola Orange", "Clásica morada", "Neón oscuro", "Retro gris", "Cristal azul", "Sin carcasa"};
+    public static final String[] CARCASAS_HORIZONTAL = {"Consola Orange", "Clásica morada", "Neón oscuro", "Retro gris", "Cristal azul", "3D Orange cristal", "3D Neón carbono", "3D Retro crema", "Sin carcasa"};
     // Consola para juegos GB/GBC: etiqueta visible y valor de la opción mgba_gb_model del núcleo mGBA.
     public static final String[] MODELOS_GB = {"Automática (según el juego)", "Game Boy (original)", "Game Boy Color", "Game Boy Advance", "Super Game Boy"};
     public static final String[] MODELOS_GB_VALOR = {"Autodetect", "Game Boy", "Game Boy Color", "Game Boy Advance", "Super Game Boy"};
 
     private final SharedPreferences sp;
-    public Prefs(Context c) { sp = c.getSharedPreferences("orange", Context.MODE_PRIVATE); }
+    public Prefs(Context c) {
+        sp = c.getSharedPreferences("orange", Context.MODE_PRIVATE);
+        // v1.28: skins 3D insertadas antes de "Sin carcasa" (5 -> 8).
+        if (!sp.getBoolean("migracionCarcasa3d", false)) {
+            SharedPreferences.Editor e = sp.edit();
+            if (sp.getInt("carcasaHorizontal", 0) == 5) e.putInt("carcasaHorizontal", 8);
+            e.putBoolean("migracionCarcasa3d", true).apply();
+        }
+    }
     public int tema() { return clamp(sp.getInt("tema", 0), TEMAS.length); }
     public int estiloBoton() { return clamp(sp.getInt("estiloBoton", 0), ESTILOS_BOTON.length); }
     public int vista() { return clamp(sp.getInt("vista", 0), VISTAS.length); }

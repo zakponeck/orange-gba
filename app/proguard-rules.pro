@@ -7,6 +7,25 @@
 -dontoptimize
 -dontwarn **
 -keep class com.zakponeck.orangegba.** { *; }
+# OCR interno ML Kit: registrars descubiertos por manifiesto/reflexión,
+# SafeParcelable CREATOR y puntos de entrada Dynamite de Play Services.
+-keepattributes RuntimeVisible*Annotation*
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.firebase.components.** { *; }
+-keep class com.google.android.datatransport.** { *; }
+-keep class com.google.android.odml.** { *; }
+-keep @com.google.android.gms.common.util.DynamiteApi public class * {
+  public <fields>;
+  public <methods>;
+}
+-keepclassmembers class * implements android.os.Parcelable {
+  public static final *** CREATOR;
+}
+-keepclassmembers public class com.google.android.gms.common.internal.safeparcel.SafeParcelable {
+  public static final *** NULL;
+}
+-keep class com.google.android.gms.common.internal.ReflectedParcelable
+-keepnames class * implements com.google.android.gms.common.internal.ReflectedParcelable
 -keepclasseswithmembernames class * {
     native <methods>;
 }

@@ -24,6 +24,25 @@ if [ ! -d "$WORK/mgba/.git" ]; then
 fi
 git -C "$WORK/mgba" fetch --depth 1 origin "$MGBA_COMMIT" || true
 git -C "$WORK/mgba" checkout -q "$MGBA_COMMIT"
+# Parche propio: retro_get_memory_size(SYSTEM_RAM) devolvía GB_SIZE_WORKING_RAM
+# (32 KB) también en GBA, así que Lua/RA solo veían el inicio de EWRAM.
+# En GBA el buffer wram contiene EWRAM (256 KB) + IWRAM (32 KB) seguidos.
+python3 - "$WORK/mgba/src/platform/libretro/libretro.c" <<'PYEOF'
+import sys
+path = sys.argv[1]
+src = open(path).read()
+old = "\tcase RETRO_MEMORY_SYSTEM_RAM:\n\t\treturn GB_SIZE_WORKING_RAM;"
+new = ("\tcase RETRO_MEMORY_SYSTEM_RAM:\n"
+       "\t\treturn core->platform(core) == mPLATFORM_GBA\n"
+       "\t\t\t? (GBA_SIZE_EWRAM + GBA_SIZE_IWRAM) : GB_SIZE_WORKING_RAM;")
+if old in src:
+    open(path, 'w').write(src.replace(old, new))
+    print("Parche SYSTEM_RAM GBA aplicado")
+elif "GBA_SIZE_EWRAM + GBA_SIZE_IWRAM" in src:
+    print("Parche SYSTEM_RAM GBA ya estaba")
+else:
+    raise SystemExit("No se encontró el caso SYSTEM_RAM en libretro.c")
+PYEOF
 # Carpetas por API: reutilizar objetos de otra API deja símbolos viejos
 # (p. ej. strtof_l de API 26) y rompe el enlace en Android 7.
 
@@ -113,6 +132,42 @@ download_dep "https://repo1.maven.org/maven2/com/github/junrar/junrar/8.1.2/junr
 download_dep "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.jar" slf4j-api-2.0.17.jar 7b751d952061954d5abfed7181c1f645d336091b679891591d63329c622eb832
 # Lua real en caja de arena (LuaJ 3.0.1, MIT)
 download_dep "https://repo1.maven.org/maven2/org/luaj/luaj-jse/3.0.1/luaj-jse-3.0.1.jar" luaj-jse-3.0.1.jar 9b1f0a3e8f68427c6d74c2bf00ae0e6dbfce35994d3001fed4cef6ecda50be55
+# OCR interno ML Kit (modelo vía Google Play Services: el APK apenas crece;
+# el modelo se descarga una vez por Play Services y luego funciona offline).
+# Compilación manual sin Gradle: de cada AAR se extrae classes.jar y las
+# entradas de manifiesto equivalentes están en AndroidManifest.xml.
+download_aar() {
+  local url="$1" file="$2" sha="$3"
+  if [ ! -f "$DEPS/$file.aar" ]; then curl -fsSL "$url" -o "$DEPS/$file.aar"; fi
+  echo "$sha  $DEPS/$file.aar" | sha256sum -c - > /dev/null
+  python3 - "$DEPS/$file.aar" "$DEPS/$file.jar" <<'PYEOF'
+import sys, zipfile
+src = zipfile.ZipFile(sys.argv[1])
+open(sys.argv[2], 'wb').write(src.read('classes.jar'))
+PYEOF
+}
+download_aar "https://maven.google.com/com/google/android/gms/play-services-mlkit-text-recognition/19.0.1/play-services-mlkit-text-recognition-19.0.1.aar" mlkit-text 6b504dc053758407a507883fa9495bcb4c1c2bae8069012ff3a8f70f93bc89d4
+download_aar "https://maven.google.com/com/google/android/gms/play-services-mlkit-text-recognition-common/19.1.0/play-services-mlkit-text-recognition-common-19.1.0.aar" mlkit-text-common 3be02b3c3c829476100f01d0ab79f0b4a923da23909d3ac63e486d1a63381c58
+download_aar "https://maven.google.com/com/google/android/gms/play-services-base/18.5.0/play-services-base-18.5.0.aar" gms-base 59a5c0c2da12311d75d965ce1f419498536b1a167fb28ff7dfc2dfd9cefa4157
+download_aar "https://maven.google.com/com/google/android/gms/play-services-basement/18.4.0/play-services-basement-18.4.0.aar" gms-basement ce5c936fd66814b3602f5c6a5e929911ff973d4b05f6de9996da596bef97cad2
+download_aar "https://maven.google.com/com/google/android/gms/play-services-tasks/18.2.0/play-services-tasks-18.2.0.aar" gms-tasks 7f2aaa8f502068eaf54356ca92aec04271d6e7c416c52c45c0d23440fcbd1654
+download_aar "https://maven.google.com/com/google/mlkit/common/18.11.0/common-18.11.0.aar" mlkit-common 66408a08dbb2465687ff5dd0c8f6410b56549ce3ecf449d9096f3712282131d0
+download_aar "https://maven.google.com/com/google/mlkit/vision-common/17.3.0/vision-common-17.3.0.aar" mlkit-vision-common c0085ca5fba00f11529c0a83b12851ea6c599bbcc8affd927e914b29a743459f
+download_aar "https://maven.google.com/com/google/mlkit/vision-interfaces/16.3.0/vision-interfaces-16.3.0.aar" mlkit-vision-interfaces 8f0192a26d01b728a01a15a620d829fff7095822822694438a93127c04cb16fb
+download_aar "https://maven.google.com/com/google/android/datatransport/transport-api/2.2.1/transport-api-2.2.1.aar" transport-api e62f73ba1c7f5d15f5d86d8e9a298c42ccd0648e7ce60b9e312f2ecd123b5ed0
+download_aar "https://maven.google.com/com/google/android/datatransport/transport-backend-cct/2.3.3/transport-backend-cct-2.3.3.aar" transport-backend b22a14d560a590dc875e902424b29a13a02d1faf297b7c39a9007967ffadccbd
+download_aar "https://maven.google.com/com/google/android/datatransport/transport-runtime/2.2.6/transport-runtime-2.2.6.aar" transport-runtime d83ad23c134429691161c92476a3c83df236cd1f8badbfd4f00723b4eccd741c
+download_aar "https://maven.google.com/com/google/firebase/firebase-components/18.0.0/firebase-components-18.0.0.aar" firebase-components c7c48a3a80f44a499ebd6473bcfc7dd5a45ef523fabe2414a62515ff3c640972
+download_aar "https://maven.google.com/com/google/firebase/firebase-encoders-json/18.0.0/firebase-encoders-json-18.0.0.aar" firebase-encoders-json 80aece7e1ef58957ca2fc1957bc9208ec92a3a9528201331d3c63e3182570f97
+download_aar "https://maven.google.com/com/google/android/odml/image/1.0.0-beta1/image-1.0.0-beta1.aar" odml-image 2e71aa31f83a9415277f119de67195726f07d1760e9542c111778c320e3aa1f2
+download_aar "https://maven.google.com/androidx/core/core/1.13.1/core-1.13.1.aar" androidx-core 2c27de199535675005553066597a4b20fa1eea7c228ab4ef6b32b5fe39ca1f59
+download_aar "https://maven.google.com/androidx/exifinterface/exifinterface/1.3.7/exifinterface-1.3.7.aar" androidx-exifinterface 0e8f1832266c5b0667ad3d3b1098e624e49a09075493a014a7e88af01fd30ad3
+download_dep "https://maven.google.com/com/google/firebase/firebase-encoders/17.0.0/firebase-encoders-17.0.0.jar" firebase-encoders.jar 282a5a703f9b7eb56508dde97ea918e95d73318b157050f457f7a86dca750150
+download_dep "https://maven.google.com/com/google/firebase/firebase-annotations/16.2.0/firebase-annotations-16.2.0.jar" firebase-annotations.jar 46f6d5dfdd2ccf3c40de897a14bd9779314c3319f44bfd31e7e0a20d935a5e3e
+download_dep "https://maven.google.com/androidx/annotation/annotation/1.9.1/annotation-1.9.1.jar" androidx-annotation.jar 38322afa7345c37e29c65ec8852178ae1c26e23096a0634d07a4a3893931f58c
+download_dep "https://maven.google.com/androidx/collection/collection-jvm/1.4.2/collection-jvm-1.4.2.jar" androidx-collection.jar 984ce9bd780055eafb8a105aca3f514686bf7b1b6272ec7c645a98ce40fc7db4
+download_dep "https://maven.google.com/androidx/lifecycle/lifecycle-common/2.6.2/lifecycle-common-2.6.2.jar" androidx-lifecycle-common.jar f34831b6c71cd844e1d35d1be49d5e79447c5ab856346531b1e8676fda7374b1
+download_dep "https://repo1.maven.org/maven2/javax/inject/javax.inject/1/javax.inject-1.jar" javax-inject.jar 91c77044a50c481636c32d916fd89c9118a72195390452c81065080f957de7ff
 DEPS_CP=$(printf '%s:' "$DEPS"/*.jar); DEPS_CP=${DEPS_CP%:}
 
 # 2) Recursos + manifiesto (limpio: clases/R viejos no deben quedar en el APK)

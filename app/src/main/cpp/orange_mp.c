@@ -89,17 +89,17 @@ static struct timespec paceDeadline[MP_PLAYERS];
 static bool paceInit[MP_PLAYERS] = {false, false, false, false};
 static uint32_t lastCopiedFrame[MP_PLAYERS] = {0, 0, 0, 0};
 
-// ---------- Netplay WiFi determinista ----------
-// Ambos teléfonos simulan las dos instancias; solo viajan los botones,
-// indexados por cuadro. Cada hilo espera a tener la entrada de ambos
-// jugadores para el siguiente cuadro antes de aplicarla.
+// ---------- Netplay determinista (WiFi/internet, 2-4 jugadores) ----------
+// Cada teléfono simula todas las instancias; solo viajan los botones,
+// indexados por cuadro. Cada hilo espera a tener la entrada de todos
+// los jugadores para el siguiente cuadro antes de aplicarla.
 #define NET_RING 8192
 static volatile bool netplay = false;
 static volatile bool netAbort = false;
 static int netInputs[MP_PLAYERS][NET_RING];
 static volatile bool netHave[MP_PLAYERS][NET_RING];
 static volatile uint32_t netFrame[MP_PLAYERS] = {0, 0, 0, 0};
-static uint32_t netConsumed[MP_PLAYERS] = {0, 0};
+static uint32_t netConsumed[MP_PLAYERS] = {0, 0, 0, 0};
 static uint32_t netHash[MP_PLAYERS][1024];
 static pthread_mutex_t netLock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t netCond = PTHREAD_COND_INITIALIZER;
@@ -168,9 +168,13 @@ static void mpFrameCallback(struct mCoreThread* thread) {
     if (!p) return;
     if (netplay) {
         uint32_t next = ++netFrame[p->index];
+        int total = mpCount > 0 ? mpCount : 2;
         pthread_mutex_lock(&netLock);
-        while (mpRunning && !netAbort &&
-               !(netHave[0][next % NET_RING] && netHave[1][next % NET_RING])) {
+        while (mpRunning && !netAbort) {
+            bool ready = true;
+            for (int i = 0; i < total; i++)
+                if (!netHave[i][next % NET_RING]) { ready = false; break; }
+            if (ready) break;
             struct timespec ts;
             clock_gettime(CLOCK_REALTIME, &ts);
             ts.tv_nsec += 50000000L;
@@ -179,10 +183,11 @@ static void mpFrameCallback(struct mCoreThread* thread) {
         }
         int mask = netInputs[p->index][next % NET_RING];
         netConsumed[p->index] = next;
-        if (netConsumed[0] >= next && netConsumed[1] >= next) {
-            netHave[0][next % NET_RING] = false;
-            netHave[1][next % NET_RING] = false;
-        }
+        bool allConsumed = true;
+        for (int i = 0; i < total; i++)
+            if (netConsumed[i] < next) { allConsumed = false; break; }
+        if (allConsumed)
+            for (int i = 0; i < total; i++) netHave[i][next % NET_RING] = false;
         pthread_mutex_unlock(&netLock);
         if (mpRunning && !netAbort)
             p->core->setKeys(p->core, mapKeys(mpPlatform, mask));
@@ -571,8 +576,8 @@ void orange_mp_set_netplay(bool enabled) {
     pthread_mutex_lock(&netLock);
     memset(netHave, 0, sizeof(netHave));
     memset(netInputs, 0, sizeof(netInputs));
-    netFrame[0] = netFrame[1] = 0;
-    netConsumed[0] = netConsumed[1] = 0;
+    memset(netHash, 0, sizeof(netHash));
+    for (int i = 0; i < MP_PLAYERS; i++) { netFrame[i] = 0; netConsumed[i] = 0; }
     pthread_cond_broadcast(&netCond);
     pthread_mutex_unlock(&netLock);
 }

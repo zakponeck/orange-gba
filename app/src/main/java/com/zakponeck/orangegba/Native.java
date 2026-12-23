@@ -34,6 +34,46 @@ public class Native {
     public static native int peekRam(int offset);
     public static native int ramSize();
 
+    /**
+     * Lee memoria en el mapa físico de RetroAchievements.
+     * GBA: 0x00000-0x07FFF IWRAM, 0x08000-0x47FFF EWRAM, 0x48000+ SRAM.
+     * El buffer wram de mGBA guarda EWRAM primero e IWRAM tras él
+     * (offset 0x40000), por eso se reordena aquí.
+     * GB: direcciones de consola 0xC000-0xDFFF (WRAM) y 0xA000-0xBFFF (SRAM).
+     * Devuelve -1 si la dirección no está disponible.
+     */
+    public static long readRa(long address, int size, boolean bigEndian, boolean gb) {
+        long value = 0;
+        for (int i = 0; i < size; i++) {
+            int b = peekRaByte(address + i, gb);
+            if (b < 0) return -1;
+            if (bigEndian) value = (value << 8) | b;
+            else value |= ((long) b) << (8 * i);
+        }
+        return value;
+    }
+
+    private static int peekRaByte(long address, boolean gb) {
+        if (gb) {
+            if (address >= 0xC000 && address <= 0xDFFF)
+                return peekRam((int) (address - 0xC000));
+            if (address >= 0xA000 && address <= 0xBFFF) {
+                byte[] sram = getSaveRam();
+                int off = (int) (address - 0xA000);
+                return sram != null && off < sram.length ? sram[off] & 0xFF : -1;
+            }
+            return -1;
+        }
+        if (address >= 0 && address < 0x8000) return peekRam(0x40000 + (int) address);
+        if (address >= 0x8000 && address < 0x48000) return peekRam((int) address - 0x8000);
+        if (address >= 0x48000 && address < 0x58000) {
+            byte[] sram = getSaveRam();
+            int off = (int) (address - 0x48000);
+            return sram != null && off < sram.length ? sram[off] & 0xFF : -1;
+        }
+        return -1;
+    }
+
     // IDs libretro joypad
     public static final int B = 0, SELECT = 2, START = 3, UP = 4, DOWN = 5,
             LEFT = 6, RIGHT = 7, A = 8, L = 10, R = 11;
