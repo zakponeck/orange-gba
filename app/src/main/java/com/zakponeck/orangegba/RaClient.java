@@ -40,7 +40,7 @@ public final class RaClient {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(15000);
         c.setReadTimeout(30000);
-        c.setRequestProperty("User-Agent", "OrangeGBA/1.28 (Android)");
+        c.setRequestProperty("User-Agent", "OrangeGBA/1.29 (Android)");
         try (InputStream in = c.getInputStream();
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             byte[] buf = new byte[65536];

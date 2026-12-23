@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private android.widget.ProgressBar scanProgress;
     private boolean autoScanDone = false;
     private volatile boolean coversGenerating = false;
+    private volatile boolean bulkCoversCancel = false;
     private final java.util.concurrent.atomic.AtomicBoolean scanning =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private int totalRoms = 0;
@@ -583,6 +584,19 @@ public class MainActivity extends Activity {
         });
         addDrawerItem(box, "🏆 Logros", false, v -> { closeDrawer(false); showAchievements(); });
         addDrawerItem(box, "📊 Estadísticas", false, v -> { closeDrawer(false); showStats(); });
+        addDrawerSection(box, "EXTRAS");
+        addDrawerItem(box, "🌐 Portadas online para todos", false,
+                v -> { closeDrawer(false); confirmBulkOnlineCovers(); });
+        addDrawerItem(box, "🏆 RetroAchievements", false, v -> {
+            closeDrawer(false);
+            startActivity(new Intent(this, ExtrasActivity.class));
+        });
+        addDrawerItem(box, "🌐 Link internet 3-4 jugadores", false,
+                v -> { closeDrawer(false); showNetLinkMenu(); });
+        addDrawerItem(box, "🎨 Skins y carcasa 3D", false,
+                v -> { closeDrawer(false); showSkinsMenu(); });
+        addDrawerItem(box, "🔎 OCR interno de pantalla", false,
+                v -> { closeDrawer(false); showOcrInfo(); });
         addDrawerSection(box, "ORGANIZAR");
         String colSel = prefs.texto("coleccionSel", "");
         addDrawerItem(box, "🗂 " + (colSel.isEmpty() ? "Colecciones" : colSel), false,
@@ -968,7 +982,7 @@ public class MainActivity extends Activity {
     /** Versión real instalada (nunca queda vieja en los créditos). */
     private String appVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (Exception e) { return "1.28"; }
+        catch (Exception e) { return "1.29"; }
     }
 
     @Override protected void onDestroy() {
@@ -1112,7 +1126,7 @@ public class MainActivity extends Activity {
                         new java.net.URL(url).openConnection();
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "OrangeGBA/1.23");
+                c.setRequestProperty("User-Agent", "OrangeGBA/1.29");
                 if (c.getResponseCode() != 200) { c.disconnect(); continue; }
                 try (InputStream in = c.getInputStream()) {
                     Bitmap bmp = BitmapFactory.decodeStream(in);
@@ -1141,6 +1155,107 @@ public class MainActivity extends Activity {
                         Toast.LENGTH_LONG).show();
             });
         }).start();
+    }
+
+    /** Portadas online en lote: solo al tocarlo, nunca automático. */
+    private void confirmBulkOnlineCovers() {
+        File[] files = romDir.listFiles((d, n) -> {
+            String x = n.toLowerCase(java.util.Locale.ROOT);
+            return x.endsWith(".gba") || x.endsWith(".gb")
+                    || x.endsWith(".gbc") || x.endsWith(".sgb");
+        });
+        int total = files == null ? 0 : files.length;
+        if (total == 0) {
+            Toast.makeText(this, "Sin juegos en la biblioteca", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("🌐 Portadas online para todos")
+                .setMessage("Buscaré en libretro-thumbnails la portada de tus " + total
+                        + " juego(s), una por una. Solo se reemplaza la portada si se "
+                        + "encuentra una online (puede reemplazar una carátula propia). "
+                        + "Usa internet; puedes cancelar cuando quieras.")
+                .setPositiveButton("Buscar portadas", (d, w) -> bulkOnlineCovers(files))
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void bulkOnlineCovers(File[] files) {
+        bulkCoversCancel = false;
+        android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
+        progress.setTitle("🌐 Portadas online");
+        progress.setMessage("Buscando… 0/" + files.length);
+        progress.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
+        progress.setMax(files.length);
+        progress.setCancelable(true);
+        progress.setButton(android.app.ProgressDialog.BUTTON_NEGATIVE, "Cancelar",
+                (d, w) -> bulkCoversCancel = true);
+        progress.setOnCancelListener(d -> bulkCoversCancel = true);
+        progress.show();
+        new Thread(() -> {
+            int found = 0, done = 0;
+            for (File rom : files) {
+                if (bulkCoversCancel || isFinishing() || isDestroyed()) break;
+                Bitmap cover = fetchOnlineCover(rom);
+                if (cover != null) { writeCoverPng(rom, cover); cover.recycle(); found++; }
+                done++;
+                final int dNow = done, fNow = found;
+                postUi(() -> {
+                    progress.setProgress(dNow);
+                    progress.setMessage("Buscando… " + dNow + "/" + files.length
+                            + " · encontradas " + fNow);
+                });
+            }
+            final int fFinal = found, dFinal = done;
+            postUi(() -> {
+                progress.dismiss();
+                if (coverCache != null) coverCache.evictAll();
+                refresh();
+                Toast.makeText(this, (bulkCoversCancel ? "Cancelado. " : "")
+                        + "Portadas online: " + fFinal + " de " + dFinal + " revisadas",
+                        Toast.LENGTH_LONG).show();
+            });
+        }, "orange-covers-bulk").start();
+    }
+
+    private void showNetLinkMenu() {
+        new AlertDialog.Builder(this)
+                .setTitle("🌐 Link internet 3-4 jugadores (GBA)")
+                .setItems(new String[]{"Crear sala · 3 jugadores",
+                        "Unirse con código · 3 jugadores",
+                        "Crear sala · 4 jugadores",
+                        "Unirse con código · 4 jugadores"}, (d, w) ->
+                        startNetLink(w == 0 || w == 2, w < 2 ? 3 : 4))
+                .show();
+    }
+
+    private void showSkinsMenu() {
+        choose("🎨 Carcasa horizontal (skins 3D)", Prefs.CARCASAS_HORIZONTAL,
+                prefs.carcasaHorizontal(), i -> {
+                    prefs.set("carcasaHorizontal", i);
+                    choose("🖼 Relleno de pantalla", Prefs.MARCOS, prefs.marco(),
+                            j -> {
+                                prefs.set("marco", j);
+                                Toast.makeText(this, "Skin guardada: "
+                                        + Prefs.CARCASAS_HORIZONTAL[i] + " · "
+                                        + Prefs.MARCOS[j], Toast.LENGTH_LONG).show();
+                            });
+                });
+    }
+
+    private void showOcrInfo() {
+        File recent = mostRecentRom();
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("🔎 OCR interno de pantalla")
+                .setMessage("Dentro de un juego toca ☰ → «OCR interno de pantalla (ML Kit)»: "
+                        + "lee el texto de la pantalla dentro de Orange GBA, lo copias y lo "
+                        + "pegas en el traductor offline. El modelo se descarga una vez por "
+                        + "Google Play Services y luego funciona sin internet; Google Lens "
+                        + "queda de respaldo si no lee texto.")
+                .setNegativeButton("Entendido", null);
+        if (recent != null) b.setPositiveButton("▶ Seguir jugando",
+                (d, w) -> play(recent));
+        b.show();
     }
 
     private String displayName(File f) {

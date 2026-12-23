@@ -23,6 +23,23 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.29
+
+- **Sidebar con sección EXTRAS visible**: portadas online, RetroAchievements,
+  link internet 3-4, skins/carcasa 3D y OCR interno se encuentran en el menú
+  lateral ☰ sin tapar la biblioteca ni las portadas.
+- **Portadas online para todos (solo al tocar)**: ☰ → EXTRAS → «Portadas
+  online para todos» busca en libretro-thumbnails la portada de cada juego
+  con progreso y cancelación; solo reemplaza si encuentra una online y avisa
+  cuántas encontró. Nunca se descarga nada solo: el interruptor automático
+  sigue apagado por defecto y la búsqueda por juego (⋮) se conserva.
+- Se conserva todo lo de 1.28: link internet 3-4 con código de sala,
+  RetroAchievements con aviso local (sin desbloqueo en servidor, exige
+  rcheevos oficial), OCR interno ML Kit, skins 3D y barra lateral.
+- Créditos: Brandon Alberto Mendoza Morales (zakponeck),
+  vargvikernes05@gmail.com y núcleo mGBA de Jeffrey Pfau (endrift)
+  acreditado, MPL-2.0. Sin juegos ni BIOS.
+
 ## Novedades 1.28
 
 - **Importar ROM/ZIP ya se ve**: al importar (ZIP, 7z, RAR o ROM suelta) la
