@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zakponeck.orangegba"
-    android:versionCode="30"
-    android:versionName="1.29">
+    android:versionCode="31"
+    android:versionName="1.30">
 
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Escaneo de ROMs en todo el teléfono/SD (solo lectura de ROMs/carátulas) -->
@@ -49,7 +49,7 @@
         android:requestLegacyExternalStorage="true"
         android:hardwareAccelerated="true"
         android:resizeableActivity="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/OrangeTheme">
         <activity
             android:name=".MainActivity"
             android:exported="true"

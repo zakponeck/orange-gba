@@ -23,6 +23,24 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.30 (pulido)
+
+- **Biblioteca fluida con muchos juegos**: las celdas ya no tocan disco al
+  desplazar (metadatos de portada en caché), el orden se calcula una vez por
+  juego y la búsqueda en vivo refiltra sin recalcular estados/.sav.
+- **Arranque y batería**: tema propio Orange desde el primer instante (sin
+  pantalla negra), hilos de portadas que mueren en reposo, escaneo de
+  portadas faltantes fuera del hilo principal y sin repetirse en cada
+  refresco, y sin hilo de nube si la nube automática está desactivada.
+- **Diálogos con identidad Orange** en todas las pantallas (fondo cálido,
+  acento naranja, texto blanco): nada de aspecto de Ajustes de Android.
+- **Insets completos**: biblioteca y barra lateral respetan barra de estado,
+  gestos, navegación y notch en vertical y horizontal.
+- **Texto completo**: menú lateral en 2 líneas con objetivos de 48 dp y
+  subtítulo de biblioteca en 2 líneas; sección EXTRAS visible en la sidebar.
+- Créditos: zakponeck · vargvikernes05@gmail.com; núcleo mGBA (MPL-2.0).
+  Sin juegos ni BIOS incluidos.
+
 ## Novedades 1.29
 
 - **Sidebar con sección EXTRAS visible**: portadas online, RetroAchievements,

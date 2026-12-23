@@ -65,6 +65,8 @@ public class MainActivity extends Activity {
     private android.widget.ProgressBar scanProgress;
     private boolean autoScanDone = false;
     private volatile boolean coversGenerating = false;
+    private long lastCoverScanMs = 0;
+    private int lastCoverScanCount = -1;
     private volatile boolean bulkCoversCancel = false;
     private final java.util.concurrent.atomic.AtomicBoolean scanning =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -87,6 +89,12 @@ public class MainActivity extends Activity {
     /** Datos de tarjeta ya calculados: evita 10 exists() y prefs por celda al desplazar. */
     private final java.util.Map<String, String> gameInfoCache = new java.util.HashMap<>();
     private final java.util.Map<String, Boolean> favoriteCache = new java.util.HashMap<>();
+    /** Metadatos de portada (mtime:tamaño) ya leídos: getView no toca disco al desplazar. */
+    private final java.util.Map<String, String> coverMetaCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /** Juego más reciente ya calculado en refresh(): el drawer no re-escanea disco. */
+    private File recentRomCache;
+    private boolean recentRomKnown = false;
     /** ROM recién importada a resaltar/desplazar (nombre de archivo). */
     private String highlightRom = "";
     private View drawerView, drawerScrim;
@@ -151,10 +159,14 @@ public class MainActivity extends Activity {
         if (cores > 0 && cores <= 4) threads = Math.min(threads, 2);
         // Cola acotada: desplazar una biblioteca enorme no acumula cientos
         // de decodificaciones viejas que gastan batería y memoria.
-        coverExec = new java.util.concurrent.ThreadPoolExecutor(threads, threads,
-                30, java.util.concurrent.TimeUnit.SECONDS,
-                new java.util.concurrent.LinkedBlockingQueue<>(96),
-                new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+        java.util.concurrent.ThreadPoolExecutor exec =
+                new java.util.concurrent.ThreadPoolExecutor(threads, threads,
+                        20, java.util.concurrent.TimeUnit.SECONDS,
+                        new java.util.concurrent.LinkedBlockingQueue<>(64),
+                        new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+        // Sin esto los hilos núcleo quedan vivos para siempre tras la 1ª portada.
+        exec.allowCoreThreadTimeOut(true);
+        coverExec = exec;
         coverCache = new android.util.LruCache<String, Bitmap>(cacheMb * 1024 * 1024) {
             @Override protected int sizeOf(String key, Bitmap bmp) {
                 return bmp.getByteCount();
@@ -313,8 +325,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        // Nube automática WebDAV (si Brandon la activó, máx. 1 vez/hora)
-        new Thread(() -> {
+        // Nube automática WebDAV (si Brandon la activó, máx. 1 vez/hora):
+        // sin activarla no se crea ni el hilo en cada regreso a la biblioteca.
+        if (prefs.texto("cloudAuto", "0").equals("1")
+                && !prefs.texto("webdavUrl", "").isEmpty()) new Thread(() -> {
             String msg = CloudSync.autoUploadIfDue(this);
             if (msg != null) runOnUiThread(() ->
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
@@ -385,11 +399,13 @@ public class MainActivity extends Activity {
     }
 
     private File mostRecentRom() {
+        if (recentRomKnown) return recentRomCache;
         File best = null; long bestTime = 0;
         for (File f : romFilesSorted()) {
             long t = prefs.ultimo(f.getName());
             if (t > bestTime) { bestTime = t; best = f; }
         }
+        recentRomCache = best; recentRomKnown = true;
         return best;
     }
 
@@ -649,9 +665,11 @@ public class MainActivity extends Activity {
         b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         b.setTextColor(selected ? Color.WHITE : 0xFFDDDDDD);
         b.setTextSize(15);
-        b.setMaxLines(1);
+        // Texto completo: nombres largos de juego/colección caben en 2 líneas.
+        b.setMaxLines(2);
+        b.setLineSpacing(0, 1.05f);
         b.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        b.setMinHeight(dp(44));
+        b.setMinHeight(dp(48));
         b.setPadding(dp(10), dp(4), dp(10), dp(4));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(selected ? 0x2EFFFFFF : Color.TRANSPARENT);
@@ -760,7 +778,7 @@ public class MainActivity extends Activity {
                 if (searchPending != null) searchHandler.removeCallbacks(searchPending);
                 searchPending = () -> {
                     String q = input.getText().toString().trim();
-                    if (!q.equals(searchQuery)) { searchQuery = q; refresh(); }
+                    if (!q.equals(searchQuery)) { searchQuery = q; refresh(false); }
                 };
                 searchHandler.postDelayed(searchPending, 300);
             }
@@ -800,9 +818,8 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(fondo());
-        // targetSdk 35 dibuja tras las barras del sistema: sin esto el título
-        // quedaba bajo la barra de estado y la última fila bajo la de navegación.
-        Compat.applyInsets(root, 0, 0, 0, 0);
+        // targetSdk 35 dibuja tras las barras del sistema: los insets se
+        // aplican abajo al frame completo (raíz + barra lateral).
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -825,7 +842,8 @@ public class MainActivity extends Activity {
         titles.addView(title);
         subtitle = new TextView(this);
         subtitle.setTextColor(0xFFAAAAAA); subtitle.setTextSize(12);
-        subtitle.setMaxLines(1);
+        subtitle.setMaxLines(2);
+        subtitle.setLineSpacing(0, 1.05f);
         subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titles.addView(subtitle);
         header.addView(titles, new LinearLayout.LayoutParams(0,
@@ -917,6 +935,32 @@ public class MainActivity extends Activity {
         drawerView.setVisibility(View.GONE);
         drawerView.setElevation(dp(16));
         frame.addView(drawerView);
+        // Insets para raíz y drawer: título, última fila y menú lateral
+        // quedan fuera de barra de estado, gestos, navegación y notch,
+        // en vertical y horizontal (antes el drawer usaba márgenes fijos).
+        frame.setOnApplyWindowInsetsListener((v, insets) -> {
+            int l, t, r, b;
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars()
+                                | android.view.WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime = insets.getInsets(
+                        android.view.WindowInsets.Type.ime());
+                l = bars.left; t = bars.top; r = bars.right;
+                b = Math.max(bars.bottom, ime.bottom);
+            } else {
+                l = insets.getSystemWindowInsetLeft();
+                t = insets.getSystemWindowInsetTop();
+                r = insets.getSystemWindowInsetRight();
+                b = insets.getSystemWindowInsetBottom();
+            }
+            root.setPadding(l, t, r, b);
+            drawerLp.topMargin = dp(8) + t;
+            drawerLp.bottomMargin = dp(8) + b;
+            drawerLp.leftMargin = dp(8) + l;
+            drawerView.setLayoutParams(drawerLp);
+            return insets;
+        });
 
         setContentView(frame);
         frame.requestApplyInsets();
@@ -982,7 +1026,7 @@ public class MainActivity extends Activity {
     /** Versión real instalada (nunca queda vieja en los créditos). */
     private String appVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (Exception e) { return "1.29"; }
+        catch (Exception e) { return "1.30"; }
     }
 
     @Override protected void onDestroy() {
@@ -992,9 +1036,18 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    private void refresh() {
-        gameInfoCache.clear();
-        favoriteCache.clear();
+    private void refresh() { refresh(true); }
+
+    /**
+     * full=false (búsqueda en vivo): refiltra sin tirar las cachés de tarjeta,
+     * así teclear con 196 juegos no recalcula estados/.sav de cada celda.
+     */
+    private void refresh(boolean full) {
+        if (full) {
+            gameInfoCache.clear();
+            favoriteCache.clear();
+            recentRomKnown = false;
+        }
         File[] files = romDir.listFiles((d, n) -> {
             String s = n.toLowerCase(java.util.Locale.ROOT);
             return s.endsWith(".gba") || s.endsWith(".gb") || s.endsWith(".gbc") || s.endsWith(".sgb");
@@ -1018,25 +1071,39 @@ public class MainActivity extends Activity {
             return true;
         });
         if (prefs.biblioteca() == 2) roms.removeIf(f -> prefs.ultimo(f.getName()) == 0);
-        Comparator<File> byName = Comparator.comparing(
-                (File f) -> f.getName().toLowerCase(java.util.Locale.ROOT));
-        switch (prefs.orden()) {
+        // Claves de orden calculadas una vez por juego: el comparador ya no
+        // lee SharedPreferences ni pasa a minúsculas en cada comparación
+        // (con 196 juegos eran miles de lecturas por refresco/búsqueda).
+        final java.util.Map<String, String> nameKey = new java.util.HashMap<>();
+        final java.util.Map<String, Long> numKey = new java.util.HashMap<>();
+        int orden = prefs.orden();
+        for (File f : roms) {
+            String n = f.getName();
+            nameKey.put(n, n.toLowerCase(java.util.Locale.ROOT));
+            long v;
+            switch (orden) {
+                case 3: v = prefs.ultimo(n); break;
+                case 4: v = prefs.veces(n); break;
+                case 5: v = prefs.segundos(n); break;
+                case 6: v = f.length(); break;
+                default:
+                    v = prefs.biblioteca() == 2 ? prefs.ultimo(n)
+                            : prefs.biblioteca() == 3 ? prefs.veces(n)
+                            : prefs.favorito(n) ? 1 : 0;
+            }
+            numKey.put(n, v);
+        }
+        Comparator<File> byName = Comparator.comparing((File f) -> nameKey.get(f.getName()));
+        Comparator<File> byNumDesc = Comparator
+                .comparingLong((File f) -> numKey.get(f.getName())).reversed()
+                .thenComparing(byName);
+        switch (orden) {
             case 1: roms.sort(byName); break;
             case 2: roms.sort(byName.reversed()); break;
-            case 3: roms.sort(Comparator.comparingLong(
-                    (File f) -> prefs.ultimo(f.getName())).reversed().thenComparing(byName)); break;
-            case 4: roms.sort(Comparator.comparingInt(
-                    (File f) -> prefs.veces(f.getName())).reversed().thenComparing(byName)); break;
-            case 5: roms.sort(Comparator.comparingLong(
-                    (File f) -> prefs.segundos(f.getName())).reversed().thenComparing(byName)); break;
-            case 6: roms.sort(Comparator.comparingLong(File::length).reversed().thenComparing(byName)); break;
+            case 3: case 4: case 5: case 6: roms.sort(byNumDesc); break;
             default:
-                if (prefs.biblioteca() == 2) roms.sort(Comparator.comparingLong(
-                        (File f) -> prefs.ultimo(f.getName())).reversed());
-                else if (prefs.biblioteca() == 3) roms.sort(Comparator.comparingInt(
-                        (File f) -> prefs.veces(f.getName())).reversed().thenComparing(byName));
-                else roms.sort(Comparator.comparing((File f) -> !prefs.favorito(f.getName()))
-                        .thenComparing(byName));
+                if (prefs.biblioteca() == 2 || prefs.biblioteca() == 3) roms.sort(byNumDesc);
+                else roms.sort(byNumDesc); // favorito (1) primero, luego nombre
         }
         if (empty != null) {
             if (totalRoms == 0) {
@@ -1075,16 +1142,29 @@ public class MainActivity extends Activity {
 
     /** Portadas automáticas: genera y guarda la carátula de cada ROM que no tenga una. */
     private void generateMissingCovers(File[] files) {
-        if (coversGenerating) return;
-        java.util.List<File> missing = new ArrayList<>();
-        if (files != null) for (File f : files) if (!coverFile(f).exists()) missing.add(f);
-        if (missing.isEmpty()) return;
-        // Lote acotado por apertura: una biblioteca enorme no genera cientos
-        // de PNG (ni peticiones online) de golpe; el resto sigue al volver.
-        if (missing.size() > 32) missing = new ArrayList<>(missing.subList(0, 32));
+        if (coversGenerating || files == null || files.length == 0) return;
+        // No re-escanear disco en cada refresh/búsqueda: solo si cambió el
+        // número de juegos o pasó un minuto (batería y fluidez).
+        long now = System.currentTimeMillis();
+        if (files.length == lastCoverScanCount && now - lastCoverScanMs < 60_000) return;
+        lastCoverScanMs = now; lastCoverScanCount = files.length;
         coversGenerating = true;
-        java.util.List<File> batch = missing;
+        File[] all = files.clone();
         new Thread(() -> {
+            // exists() de los 196 juegos fuera del hilo UI (antes en cada
+            // refresh) y de paso se precargan los metadatos de portada para
+            // que getView no toque disco al desplazar la biblioteca.
+            java.util.List<File> missing = new ArrayList<>();
+            for (File f : all) {
+                File cf = coverFile(f);
+                if (cf.exists()) coverMetaCache.put(f.getName(),
+                        cf.lastModified() + ":" + cf.length());
+                else { coverMetaCache.put(f.getName(), "gen"); missing.add(f); }
+            }
+            // Lote acotado por apertura: una biblioteca enorme no genera
+            // cientos de PNG (ni peticiones online) de golpe.
+            java.util.List<File> batch = missing.size() > 32
+                    ? new ArrayList<>(missing.subList(0, 32)) : missing;
             for (File rom : batch) {
                 if (isFinishing() || isDestroyed()) break;
                 Bitmap cover = prefs.caratulasOnline() ? fetchOnlineCover(rom) : null;
@@ -1126,7 +1206,7 @@ public class MainActivity extends Activity {
                         new java.net.URL(url).openConnection();
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(8000);
-                c.setRequestProperty("User-Agent", "OrangeGBA/1.29");
+                c.setRequestProperty("User-Agent", "OrangeGBA/" + appVersion());
                 if (c.getResponseCode() != 200) { c.disconnect(); continue; }
                 try (InputStream in = c.getInputStream()) {
                     Bitmap bmp = BitmapFactory.decodeStream(in);
@@ -1286,9 +1366,15 @@ public class MainActivity extends Activity {
     }
 
     private String coverKey(File rom, int w, int h) {
-        File cf = coverFile(rom);
-        return rom.getName() + "|" + w + "x" + h + "|"
-                + (cf.exists() ? cf.lastModified() + ":" + cf.length() : "gen");
+        // Sin exists()/lastModified() por celda: el metadato vive en caché y
+        // se actualiza al escribir una portada (writeCoverPng).
+        String meta = coverMetaCache.get(rom.getName());
+        if (meta == null) {
+            File cf = coverFile(rom);
+            meta = cf.exists() ? cf.lastModified() + ":" + cf.length() : "gen";
+            coverMetaCache.put(rom.getName(), meta);
+        }
+        return rom.getName() + "|" + w + "x" + h + "|" + meta;
     }
 
     /** Carátula ya en caché o null; nunca decodifica en el hilo UI. */
@@ -2739,6 +2825,9 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {}
             tmp.delete();
         }
+        File cf = coverFile(rom);
+        if (cf.exists()) coverMetaCache.put(rom.getName(),
+                cf.lastModified() + ":" + cf.length());
         if (scaled != bmp) scaled.recycle();
     }
 

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tema propio Orange: arranque sin pantalla negra y diálogos con la
+     identidad de la app en todas las pantallas (nada de Ajustes de Android). -->
+<resources>
+    <style name="OrangeTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#1A120B</item>
+        <item name="android:colorAccent">#FF7A00</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+        <item name="android:textColorSecondary">#CCCCCC</item>
+        <item name="android:alertDialogTheme">@style/OrangeDialog</item>
+    </style>
+    <style name="OrangeDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">#241812</item>
+        <item name="android:colorAccent">#FF7A00</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+        <item name="android:textColorSecondary">#EEEEEE</item>
+        <item name="android:textColorAlertDialogListItem">#FFFFFF</item>
+    </style>
+</resources>
