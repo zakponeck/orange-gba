@@ -23,6 +23,24 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.31 (pulido)
+
+- **Arranque más ligero**: la barra lateral (30+ botones) se construye al
+  abrirla por primera vez, no al iniciar; y ya no se refresca la biblioteca
+  dos veces seguidas al abrir (buildUi + onResume).
+- **Biblioteca fluida con 196 juegos**: búsqueda en vivo con texto
+  normalizado en caché por juego, celdas recicladas sin reasignar listeners
+  ni leer preferencias en cada desplazamiento.
+- **Táctiles de 48 dp**: ☰, ✕, 🔎, el ⋮ de cada tarjeta, buscador y botones
+  de biblioteca vacía cumplen el mínimo de 48×48 dp.
+- **Barra lateral compacta**: 260 dp máximo (74 % en pantallas chicas),
+  cerrada no tapa ninguna portada, con sección EXTRAS y créditos
+  zakponeck · vargvikernes05@gmail.com.
+- **Diálogo de progreso Orange propio** al buscar portadas online en lote
+  (antes era el ProgressDialog de sistema); resto de diálogos con tema
+  Orange e insets completos como en 1.30.
+- Núcleo mGBA (MPL-2.0) acreditado, sin tocar gameplay. Sin juegos ni BIOS.
+
 ## Novedades 1.30 (pulido)
 
 - **Biblioteca fluida con muchos juegos**: las celdas ya no tocan disco al

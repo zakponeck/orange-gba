@@ -99,6 +99,16 @@ public class MainActivity extends Activity {
     private String highlightRom = "";
     private View drawerView, drawerScrim;
     private boolean drawerOpen = false;
+    /** Drawer perezoso: no se construye (30+ botones) hasta abrirlo por 1ª vez. */
+    private android.widget.FrameLayout frameRoot;
+    private android.widget.FrameLayout.LayoutParams drawerLp;
+    private int insetL, insetT, insetB;
+    /** Evita el doble refresh de arranque (buildUi + onResume seguidos). */
+    private long lastRefreshMs = 0;
+    /** Texto de búsqueda normalizado por juego: teclear no re-normaliza 196 nombres. */
+    private final java.util.Map<String, String> searchTextCache = new java.util.HashMap<>();
+    /** Vista de biblioteca cacheada: getView no lee prefs por celda al desplazar. */
+    private int currentVista = 0;
     /** Nombres importados en la importación manual en curso (nueva/ya existía). */
     private final List<String> importNewNames = new ArrayList<>();
     private final List<String> importExistingNames = new ArrayList<>();
@@ -333,7 +343,10 @@ public class MainActivity extends Activity {
             if (msg != null) runOnUiThread(() ->
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
         }).start();
-        refresh();
+        // Al arrancar buildUi() ya refrescó hace milisegundos: repetirlo
+        // re-leía la carpeta de 196 juegos y re-ordenaba sin necesidad.
+        // Al volver de un juego/pantalla (más de 1,2 s) sí se refresca.
+        if (System.currentTimeMillis() - lastRefreshMs > 1200) refresh();
         if (pendingSystemScan && hasAllFilesAccess()) {
             pendingSystemScan = false;
             scanEverything(true);
@@ -682,7 +695,23 @@ public class MainActivity extends Activity {
     }
 
     private void openDrawer() {
-        if (drawerView == null || drawerOpen) return;
+        if (drawerOpen || frameRoot == null) return;
+        if (drawerView == null) {
+            drawerView = buildDrawer();
+            int drawerWidth = Math.min(dp(260),
+                    (int) (getResources().getDisplayMetrics().widthPixels * 0.74f));
+            drawerLp = new android.widget.FrameLayout.LayoutParams(drawerWidth,
+                    ViewGroup.LayoutParams.MATCH_PARENT);
+            drawerLp.gravity = Gravity.START;
+            drawerLp.topMargin = dp(8) + insetT;
+            drawerLp.bottomMargin = dp(8) + insetB;
+            drawerLp.leftMargin = dp(8) + insetL;
+            drawerView.setLayoutParams(drawerLp);
+            drawerView.setTranslationX(-drawerWidth - dp(24));
+            drawerView.setVisibility(View.GONE);
+            drawerView.setElevation(dp(16));
+            frameRoot.addView(drawerView);
+        }
         drawerOpen = true;
         drawerScrim.setVisibility(View.VISIBLE);
         drawerScrim.setAlpha(0f);
@@ -757,10 +786,10 @@ public class MainActivity extends Activity {
         input.setTextColor(Color.WHITE);
         input.setHintTextColor(0xFFAAAAAA);
         input.setTextSize(14);
-        input.setMinHeight(dp(42));
+        input.setMinHeight(dp(48));
         input.setPadding(dp(14), dp(8), dp(14), dp(8));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x1AFFFFFF); bg.setCornerRadius(dp(21));
+        bg.setColor(0x1AFFFFFF); bg.setCornerRadius(dp(24));
         bg.setStroke(dp(1), 0x55FFFFFF);
         input.setBackground(bg);
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
@@ -803,6 +832,16 @@ public class MainActivity extends Activity {
         String n = java.text.Normalizer.normalize(text == null ? "" : text,
                 java.text.Normalizer.Form.NFD);
         return n.replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** Nombre+sistema+etiquetas+colección normalizados, una vez por juego. */
+    private String searchText(File f) {
+        String cached = searchTextCache.get(f.getName());
+        if (cached != null) return cached;
+        String text = normalizeSearch(displayName(f) + " " + systemLabel(f) + " "
+                + prefs.etiquetas(f.getName()) + " " + prefs.coleccion(f.getName()));
+        searchTextCache.put(f.getName(), text);
+        return text;
     }
 
     private void buildUi() {
@@ -874,7 +913,7 @@ public class MainActivity extends Activity {
         empty.setPadding(dp(24), dp(36), dp(24), dp(16));
         root.addView(empty);
         emptyAdd = chip("＋ Agregar ROMs");
-        emptyAdd.setMinHeight(dp(44));
+        emptyAdd.setMinHeight(dp(48));
         emptyAdd.setOnClickListener(v -> pickRoms());
         LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -882,7 +921,7 @@ public class MainActivity extends Activity {
         emptyLp.bottomMargin = dp(10);
         root.addView(emptyAdd, emptyLp);
         emptyScan = chip("🔎 Escanear sistema y SD");
-        emptyScan.setMinHeight(dp(44));
+        emptyScan.setMinHeight(dp(48));
         emptyScan.setOnClickListener(v -> requestSystemScan());
         LinearLayout.LayoutParams emptyScanLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -922,19 +961,13 @@ public class MainActivity extends Activity {
         drawerScrim.setOnClickListener(v -> closeDrawer(true));
         frame.addView(drawerScrim, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        drawerView = buildDrawer();
-        int drawerWidth = Math.min(dp(272),
-                (int) (getResources().getDisplayMetrics().widthPixels * 0.78f));
-        android.widget.FrameLayout.LayoutParams drawerLp =
-                new android.widget.FrameLayout.LayoutParams(drawerWidth,
-                        ViewGroup.LayoutParams.MATCH_PARENT);
-        drawerLp.gravity = Gravity.START;
-        drawerLp.topMargin = dp(8); drawerLp.bottomMargin = dp(8); drawerLp.leftMargin = dp(8);
-        drawerView.setLayoutParams(drawerLp);
-        drawerView.setTranslationX(-drawerWidth - dp(24));
-        drawerView.setVisibility(View.GONE);
-        drawerView.setElevation(dp(16));
-        frame.addView(drawerView);
+        // El drawer se construye al abrirlo por primera vez (openDrawer):
+        // arrancar la biblioteca no crea sus 30+ botones ni lee el reciente.
+        // Cerrado no tapa ninguna portada; abierto es compacto (260 dp máx).
+        frameRoot = frame;
+        drawerView = null;
+        searchInput = null; // el buscador vive en el drawer perezoso
+        drawerLp = null;
         // Insets para raíz y drawer: título, última fila y menú lateral
         // quedan fuera de barra de estado, gestos, navegación y notch,
         // en vertical y horizontal (antes el drawer usaba márgenes fijos).
@@ -955,10 +988,13 @@ public class MainActivity extends Activity {
                 b = insets.getSystemWindowInsetBottom();
             }
             root.setPadding(l, t, r, b);
-            drawerLp.topMargin = dp(8) + t;
-            drawerLp.bottomMargin = dp(8) + b;
-            drawerLp.leftMargin = dp(8) + l;
-            drawerView.setLayoutParams(drawerLp);
+            insetL = l; insetT = t; insetB = b;
+            if (drawerView != null && drawerLp != null) {
+                drawerLp.topMargin = dp(8) + t;
+                drawerLp.bottomMargin = dp(8) + b;
+                drawerLp.leftMargin = dp(8) + l;
+                drawerView.setLayoutParams(drawerLp);
+            }
             return insets;
         });
 
@@ -995,13 +1031,14 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         b.setMaxLines(1);
         b.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        b.setMinWidth(dp(40));
+        // Objetivo táctil mínimo 48x48 dp (☰, ✕, 🔎 y ⋮ de cada tarjeta).
+        b.setMinWidth(dp(48));
         b.setFocusable(true);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x26FFFFFF); bg.setCornerRadius(dp(19));
+        bg.setColor(0x26FFFFFF); bg.setCornerRadius(dp(24));
         bg.setStroke(dp(1), 0x33FFFFFF);
         b.setBackground(bg);
-        b.setMinHeight(dp(38));
+        b.setMinHeight(dp(48));
         b.setPadding(dp(12), dp(4), dp(12), dp(4));
         return b;
     }
@@ -1026,7 +1063,7 @@ public class MainActivity extends Activity {
     /** Versión real instalada (nunca queda vieja en los créditos). */
     private String appVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (Exception e) { return "1.30"; }
+        catch (Exception e) { return "1.31"; }
     }
 
     @Override protected void onDestroy() {
@@ -1043,9 +1080,12 @@ public class MainActivity extends Activity {
      * así teclear con 196 juegos no recalcula estados/.sav de cada celda.
      */
     private void refresh(boolean full) {
+        lastRefreshMs = System.currentTimeMillis();
+        currentVista = prefs.vista();
         if (full) {
             gameInfoCache.clear();
             favoriteCache.clear();
+            searchTextCache.clear();
             recentRomKnown = false;
         }
         File[] files = romDir.listFiles((d, n) -> {
@@ -1056,8 +1096,7 @@ public class MainActivity extends Activity {
         roms = files == null ? new ArrayList<>() : new ArrayList<>(Arrays.asList(files));
         if (!searchQuery.isEmpty()) {
             String q = normalizeSearch(searchQuery);
-            roms.removeIf(f -> !normalizeSearch(displayName(f) + " " + systemLabel(f) + " "
-                    + prefs.etiquetas(f.getName()) + " " + prefs.coleccion(f.getName())).contains(q));
+            roms.removeIf(f -> !searchText(f).contains(q));
         }
         String sistemaSel = prefs.texto("sistemaSel", "");
         if (!sistemaSel.isEmpty()) roms.removeIf(f -> !sistemaSel.equals(systemLabel(f)));
@@ -1262,15 +1301,30 @@ public class MainActivity extends Activity {
 
     private void bulkOnlineCovers(File[] files) {
         bulkCoversCancel = false;
-        android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
-        progress.setTitle("🌐 Portadas online");
-        progress.setMessage("Buscando… 0/" + files.length);
-        progress.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
-        progress.setMax(files.length);
-        progress.setCancelable(true);
-        progress.setButton(android.app.ProgressDialog.BUTTON_NEGATIVE, "Cancelar",
-                (d, w) -> bulkCoversCancel = true);
-        progress.setOnCancelListener(d -> bulkCoversCancel = true);
+        // Diálogo de progreso propio Orange (antes ProgressDialog de sistema).
+        LinearLayout progressBox = new LinearLayout(this);
+        progressBox.setOrientation(LinearLayout.VERTICAL);
+        progressBox.setPadding(dp(20), dp(8), dp(20), dp(8));
+        TextView progressText = new TextView(this);
+        progressText.setText("Buscando… 0/" + files.length);
+        progressText.setTextColor(0xFFEEEEEE); progressText.setTextSize(15);
+        progressText.setMaxLines(2); progressText.setLineSpacing(0, 1.05f);
+        progressBox.addView(progressText);
+        android.widget.ProgressBar progressBar = new android.widget.ProgressBar(
+                this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(files.length);
+        progressBar.setMinHeight(dp(12));
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        barLp.topMargin = dp(12);
+        progressBox.addView(progressBar, barLp);
+        AlertDialog progress = styleOrangeDialog(new AlertDialog.Builder(this)
+                .setTitle("🌐 Portadas online")
+                .setView(progressBox)
+                .setCancelable(true)
+                .setNegativeButton("Cancelar", (d, w) -> bulkCoversCancel = true)
+                .setOnCancelListener(d -> bulkCoversCancel = true)
+                .create());
         progress.show();
         new Thread(() -> {
             int found = 0, done = 0;
@@ -1281,8 +1335,8 @@ public class MainActivity extends Activity {
                 done++;
                 final int dNow = done, fNow = found;
                 postUi(() -> {
-                    progress.setProgress(dNow);
-                    progress.setMessage("Buscando… " + dNow + "/" + files.length
+                    progressBar.setProgress(dNow);
+                    progressText.setText("Buscando… " + dNow + "/" + files.length
                             + " · encontradas " + fNow);
                 });
             }
@@ -1456,12 +1510,13 @@ public class MainActivity extends Activity {
         @Override public long getItemId(int i) { return roms.get(i).getName().hashCode(); }
         @Override public boolean hasStableIds() { return true; }
         private class Holder {
-            LinearLayout cell; ImageView img; TextView label; TextView info; Button menu; boolean isList; boolean highlighted;
+            LinearLayout cell; ImageView img; TextView label; TextView info; Button menu;
+            boolean isList; boolean highlighted; File rom;
         }
 
         @Override public View getView(int i, View convert, ViewGroup parent) {
             File rom = roms.get(i);
-            boolean isList = prefs.vista() == 1;
+            boolean isList = currentVista == 1;
             Holder holder;
             if (convert != null && convert.getTag() instanceof Holder
                     && ((Holder) convert.getTag()).isList == isList) {
@@ -1483,6 +1538,8 @@ public class MainActivity extends Activity {
                 texts.setOrientation(LinearLayout.VERTICAL);
                 holder.label = new TextView(MainActivity.this);
                 holder.label.setTextColor(Color.WHITE);
+                holder.label.setTextSize(isList ? 16 : 13);
+                holder.label.setGravity(isList ? Gravity.START : Gravity.CENTER);
                 holder.label.setTypeface(null, android.graphics.Typeface.BOLD);
                 holder.label.setMaxLines(isList ? 2 : 3);
                 holder.label.setLineSpacing(0, 1.05f);
@@ -1490,6 +1547,7 @@ public class MainActivity extends Activity {
                 texts.addView(holder.label);
                 holder.info = new TextView(MainActivity.this);
                 holder.info.setTextColor(0xFFCCCCCC);
+                holder.info.setGravity(isList ? Gravity.START : Gravity.CENTER);
                 holder.info.setTextSize(isList ? 14 : 13);
                 holder.info.setLineSpacing(0, 1.05f);
                 holder.info.setMaxLines(3);
@@ -1500,15 +1558,26 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.WRAP_CONTENT, isList ? 1 : 0));
                 holder.menu = chip("⋮");
                 holder.menu.setTextSize(17);
-                holder.menu.setMinWidth(dp(40)); holder.menu.setMinHeight(dp(40));
                 LinearLayout.LayoutParams menuLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 if (isList) menuLp.leftMargin = dp(6);
                 else menuLp.gravity = Gravity.END;
                 holder.cell.addView(holder.menu, menuLp);
+                holder.cell.setFocusable(true);
+                holder.cell.setMinimumHeight(dp(isList ? 88 : 48));
+                // Listeners una sola vez por celda reciclada (antes se
+                // reasignaban con lambdas nuevas en cada getView al desplazar).
+                final Holder fh = holder;
+                holder.menu.setOnClickListener(v -> { if (fh.rom != null) romMenu(fh.rom); });
+                holder.cell.setOnClickListener(v -> { if (fh.rom != null) play(fh.rom); });
+                holder.cell.setOnLongClickListener(v -> {
+                    if (fh.rom == null) return false;
+                    romMenu(fh.rom); return true;
+                });
                 holder.cell.setTag(holder);
             }
-            int cw = isList ? dp(72) : dp(prefs.vista() == 2 ? 160 : 112);
+            holder.rom = rom;
+            int cw = isList ? dp(72) : dp(currentVista == 2 ? 160 : 112);
             int ch = isList ? dp(52) : (int) (cw * 1.25f);
             // Sin asignar LayoutParams nuevos si el tamaño no cambió (scroll).
             ViewGroup.LayoutParams curLp = holder.img.getLayoutParams();
@@ -1536,21 +1605,15 @@ public class MainActivity extends Activity {
                 if (highlighted) cellBg.setStroke(dp(2), acento());
                 holder.cell.setBackground(cellBg);
             }
-            holder.img.setContentDescription("Carátula de " + displayName(rom));
-            holder.label.setText((highlighted ? "🆕 " : isFavorite(rom) ? "★ " : "") + displayName(rom));
-            holder.label.setTextSize(isList ? 16 : 13);
-            holder.label.setGravity(isList ? Gravity.START : Gravity.CENTER);
+            String name = displayName(rom);
+            boolean favorite = isFavorite(rom);
+            holder.img.setContentDescription("Carátula de " + name);
+            holder.label.setText((highlighted ? "🆕 " : favorite ? "★ " : "") + name);
             holder.info.setText(gameInfoLine(rom));
-            holder.info.setGravity(isList ? Gravity.START : Gravity.CENTER);
-            holder.menu.setContentDescription("Opciones de " + displayName(rom));
-            holder.menu.setOnClickListener(v -> romMenu(rom));
-            holder.cell.setContentDescription(displayName(rom)
-                    + (isFavorite(rom) ? ", favorito" : "")
+            holder.menu.setContentDescription("Opciones de " + name);
+            holder.cell.setContentDescription(name
+                    + (favorite ? ", favorito" : "")
                     + ". Toca para jugar, mantén presionado para opciones");
-            holder.cell.setFocusable(true);
-            holder.cell.setMinimumHeight(dp(isList ? 88 : 48));
-            holder.cell.setOnClickListener(v -> play(rom));
-            holder.cell.setOnLongClickListener(v -> { romMenu(rom); return true; });
             return holder.cell;
         }
     }
