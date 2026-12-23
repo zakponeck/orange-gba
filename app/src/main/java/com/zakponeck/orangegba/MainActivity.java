@@ -3023,6 +3023,15 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Posiciones restablecidas", Toast.LENGTH_SHORT).show();
         });
 
+        addSection(box, "🔊 Audio y compatibilidad");
+        addChoiceSetting(box, "🎧 Filtro de audio", Prefs.AUDIO_FILTRO_ETIQUETA, prefs.audioFiltro(),
+                i -> prefs.set("audioFiltro", i));
+        addChoiceSetting(box, "⚙ Optimización de bucles", Prefs.IDLE_ETIQUETA, prefs.idleOpt(),
+                i -> prefs.set("idleOpt", i));
+        addChoiceSetting(box, "🖼 Bordes Super Game Boy", new String[]{"Ocultos", "Mostrar"},
+                prefs.bordesSgb() ? 1 : 0, i -> prefs.set("bordesSgb", i == 1));
+        addChoiceSetting(box, "↕ Direcciones opuestas a la vez", new String[]{"Bloquear (como consola)", "Permitir (trucos y glitches)"},
+                prefs.direccionesOpuestas() ? 1 : 0, i -> prefs.set("direccionesOpuestas", i == 1));
         addSection(box, "📺 Pantalla");
         addChoiceSetting(box, "📐 Pantalla del juego", Prefs.ESCALA_PANTALLA,
                 prefs.escalaPantalla(), i -> prefs.set("escalaPantalla", i));

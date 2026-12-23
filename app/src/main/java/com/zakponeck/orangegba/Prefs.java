@@ -14,6 +14,11 @@ public class Prefs {
     public static final String[] PALETAS_GB = {"Grayscale", "DMG Green", "GB Pocket", "GB Light", "GBC Green →", "GBC Blue ←", "GBC Red ↑A", "GBC Gray ←B", "SGB 1-A", "SGB 2-A", "SGB 3-A", "SGB 4-A"};
     public static final String[] CORRECCION_COLOR = {"OFF", "Auto", "GBA", "GBC"};
     public static final String[] CORRECCION_COLOR_ETIQUETA = {"Desactivada", "Automática", "Game Boy Advance", "Game Boy Color"};
+    // v1.33: opciones de audio y compatibilidad de mGBA.
+    public static final String[] AUDIO_FILTRO = {"disabled", "enabled"};
+    public static final String[] AUDIO_FILTRO_ETIQUETA = {"Desactivado (nítido)", "Suave tipo consola real"};
+    public static final String[] IDLE = {"Remove Known", "Detect and Remove", "Don't Remove"};
+    public static final String[] IDLE_ETIQUETA = {"Equilibrado (recomendado)", "Más velocidad (detecta bucles)", "Máxima compatibilidad"};
     public static final String[] SOLAR = {"sensor", "0", "2", "4", "6", "8", "10"};
     public static final String[] SOLAR_ETIQUETA = {"Sensor de luz del teléfono", "0 · oscuro", "2", "4", "6", "8", "10 · sol fuerte"};
     public static final String[] BIBLIOTECA = {"Todos", "Favoritos", "Recientes", "Más jugados"};
@@ -83,6 +88,10 @@ public class Prefs {
     public int orden() { return clamp(sp.getInt("orden", 0), ORDENES.length); }
     public int paletaGb() { return clamp(sp.getInt("paletaGb", 0), PALETAS_GB.length); }
     public int correccionColor() { return clamp(sp.getInt("correccionColor", 0), CORRECCION_COLOR.length); }
+    public int audioFiltro() { return clamp(sp.getInt("audioFiltro", 0), AUDIO_FILTRO.length); }
+    public int idleOpt() { return clamp(sp.getInt("idleOpt", 0), IDLE.length); }
+    public boolean bordesSgb() { return sp.getBoolean("bordesSgb", true); }
+    public boolean direccionesOpuestas() { return sp.getBoolean("direccionesOpuestas", false); }
     public int solar() { return clamp(sp.getInt("solar", 0), SOLAR.length); }
     public boolean sensores() { return sp.getBoolean("sensores", true); }
     public boolean rumble() { return sp.getBoolean("rumble", true); }

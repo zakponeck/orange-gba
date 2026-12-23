@@ -23,6 +23,11 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.33
+
+- **🔊 Audio y compatibilidad** en Ajustes: filtro de audio suave tipo consola real, optimización de bucles inactivos (equilibrada, más velocidad o máxima compatibilidad), bordes de Super Game Boy y permitir/bloquear direcciones opuestas a la vez.
+- Restaurar respaldo (EXTRAS) ahora es atómico y con tope de 64 MB por archivo: un ZIP cortado o malicioso no deja partidas a medias.
+
 ## Novedades 1.32
 
 - **↺ Reiniciar juego visible arriba** en el menú en juego, justo tras

@@ -402,6 +402,10 @@ public class EmulatorActivity extends Activity {
         Native.setCoreOption("mgba_gb_colors", Prefs.PALETAS_GB[prefs.paletaGb()]);
         Native.setCoreOption("mgba_color_correction", Prefs.CORRECCION_COLOR[prefs.correccionColor()]);
         Native.setCoreOption("mgba_solar_sensor_level", Prefs.SOLAR[prefs.solar()]);
+        Native.setCoreOption("mgba_audio_low_pass_filter", Prefs.AUDIO_FILTRO[prefs.audioFiltro()]);
+        Native.setCoreOption("mgba_idle_optimization", Prefs.IDLE[prefs.idleOpt()]);
+        Native.setCoreOption("mgba_sgb_borders", prefs.bordesSgb() ? "ON" : "OFF");
+        Native.setCoreOption("mgba_allow_opposing_directions", prefs.direccionesOpuestas() ? "yes" : "no");
         Native.setCoreOption("mgba_interframe_blending", prefs.filtroPantalla() == 2 ? "lcd_ghosting_fast" : "OFF");
         Native.setSensorsEnabled(prefs.sensores());
         // BIOS propio opcional importado por el usuario (nunca incluido):

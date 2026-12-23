@@ -322,7 +322,14 @@ public class ExtrasActivity extends Activity {
                 String[] parts=name.split("/",2);if(parts.length<2)continue;
                 if(!(parts[0].equals("saves")||parts[0].equals("states")||parts[0].equals("covers")||parts[0].equals("notes")))continue;
                 File dst=new File(new File(getFilesDir(),parts[0]),parts[1]);dst.getParentFile().mkdirs();
-                try(FileOutputStream o=new FileOutputStream(dst)){copy(z,o);}
+                // Atómico y con tope (64 MB): un respaldo cortado o una bomba ZIP no dejan archivos a medias.
+                File tmp=new File(dst.getPath()+".tmp");long total=0;boolean ok=true;
+                try(FileOutputStream o=new FileOutputStream(tmp)){
+                    byte[] buf=new byte[65536];int n;
+                    while((n=z.read(buf))>0){total+=n;if(total>64L*1024*1024){ok=false;break;}o.write(buf,0,n);}
+                }
+                if(ok&&(!tmp.renameTo(dst)&&(!dst.delete()||!tmp.renameTo(dst))))ok=false;
+                if(!ok)tmp.delete();
             }
         }
     }
