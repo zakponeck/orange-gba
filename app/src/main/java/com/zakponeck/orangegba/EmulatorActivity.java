@@ -343,6 +343,7 @@ public class EmulatorActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideSystemUi();
+        else if (controls != null) controls.releaseAll(); // ningún botón pegado al perder foco
     }
 
     private void hideSystemUi() {
@@ -467,15 +468,24 @@ public class EmulatorActivity extends Activity {
     }
 
     private void startAudio() {
-        int rate = 65536;
-        int minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO,
-                AudioFormat.ENCODING_PCM_16BIT);
-        boolean lowLatency = prefs.opcion("audioLowLatency", false);
-        audio = Compat.audioTrack(rate,
-                lowLatency ? Math.max(minBuf, rate / 20) : Math.max(minBuf, rate / 5),
-                lowLatency);
-        applyVolume();
-        audio.play();
+        if (audio != null) return;
+        try {
+            int rate = 65536;
+            int minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO,
+                    AudioFormat.ENCODING_PCM_16BIT);
+            boolean lowLatency = prefs.opcion("audioLowLatency", false);
+            AudioTrack track = Compat.audioTrack(rate,
+                    lowLatency ? Math.max(minBuf, rate / 20) : Math.max(minBuf, rate / 5),
+                    lowLatency);
+            if (track == null || track.getState() != AudioTrack.STATE_INITIALIZED) {
+                if (track != null) try { track.release(); } catch (Exception ignored) {}
+                return; // sin sonido antes que cerrar el juego
+            }
+            audio = track;
+            applyVolume();
+            // Si el menú/pausa está abierto no suena hasta continuar (emuLoop reanuda).
+            if (!paused && !lifecyclePaused) audio.play();
+        } catch (Exception ignored) { audio = null; }
     }
 
     /** Volumen propio de este juego; no cambia el volumen del teléfono. */
@@ -600,11 +610,22 @@ public class EmulatorActivity extends Activity {
         short[] audioBuf = new short[4096];
         long frameNs = 1_000_000_000L / 60;
         long next = System.nanoTime();
+        boolean audioHeld = false;
         while (running) {
             if (paused || lifecyclePaused) {
+                // Pausa de menú/doble toque también calla el búfer ya encolado:
+                // antes seguía sonando ~1 s y al continuar se oía audio viejo.
+                if (!audioHeld) {
+                    audioHeld = true;
+                    if (audio != null) try { audio.pause(); audio.flush(); } catch (Exception ignored) {}
+                }
                 try { Thread.sleep(50); } catch (InterruptedException ignored) {}
                 next = System.nanoTime();
                 continue;
+            }
+            if (audioHeld) {
+                audioHeld = false;
+                if (audio != null) try { audio.play(); } catch (Exception ignored) {}
             }
             int wh;
             int audioCount = 0;
@@ -1339,21 +1360,27 @@ public class EmulatorActivity extends Activity {
                 out.getFD().sync();
             }
             if (tmp.renameTo(dst)) return true;
-            try (FileOutputStream out = new FileOutputStream(dst)) { out.write(data); }
+            // Sin copiar encima (eso destruía el anterior si fallaba a mitad):
+            // apartar el viejo, mover el nuevo y restaurar si algo sale mal.
+            File bak = new File(dst.getAbsolutePath() + ".bak");
+            bak.delete();
+            boolean movedOld = !dst.exists() || dst.renameTo(bak);
+            if (movedOld && tmp.renameTo(dst)) { bak.delete(); return true; }
+            if (movedOld && bak.exists() && !dst.exists()) bak.renameTo(dst);
             tmp.delete();
-            return true;
+            return false;
         } catch (Exception e) {
             tmp.delete();
             return false;
         }
     }
 
-    private void persistSave() {
+    private boolean persistSave() {
         try {
             byte[] data;
             synchronized (coreLock) { data = Native.getSaveRam(); }
-            if (data != null && data.length > 0) writeAtomic(saveFile, data);
-        } catch (Exception ignored) {}
+            return data != null && data.length > 0 && writeAtomic(saveFile, data);
+        } catch (Exception ignored) { return false; }
     }
 
     private File stateFile(int slot) {
@@ -1372,13 +1399,13 @@ public class EmulatorActivity extends Activity {
     }
 
     /** Guarda el estado automático (al salir, cerrar o pasar a segundo plano). */
-    private void saveAutoState() {
-        if (!coreReady || !prefs.estadoAutomatico()) return;
+    private boolean saveAutoState() {
+        if (!coreReady || !prefs.estadoAutomatico()) return false;
         try {
             byte[] data;
             synchronized (coreLock) { data = Native.serialize(); }
-            if (data != null && data.length > 0) writeAtomic(autoStateFile(), data);
-        } catch (Exception ignored) {}
+            return data != null && data.length > 0 && writeAtomic(autoStateFile(), data);
+        } catch (Exception ignored) { return false; }
     }
 
     /** Carga el estado automático al abrir; si no es compatible, arranca normal con la partida .sav. */
@@ -1477,6 +1504,7 @@ public class EmulatorActivity extends Activity {
     private void showMenu() {
         boolean wasPaused = paused;
         paused = true;
+        if (controls != null) controls.releaseAll(); // abrir menú con un dedo en un botón no lo deja pegado
         String[] opts = {
                 wasPaused ? "▶ Continuar" : "⏸ Pausar",
                 "⏩ Velocidad: " + speedLabel() + " (cámara lenta x0.25/x0.5 y avance x2/x4/x8)",
@@ -1606,7 +1634,9 @@ public class EmulatorActivity extends Activity {
                             break;
                         case 17:
                             prefs.set("estadoAutomatico", !prefs.estadoAutomatico());
-                            if (prefs.estadoAutomatico()) { saveAutoState(); toast("Guardado automático activado"); }
+                            if (prefs.estadoAutomatico()) toast(saveAutoState()
+                                    ? "Guardado automático activado"
+                                    : "Guardado automático activado, pero no se pudo guardar ahora");
                             else toast("Guardado automático desactivado");
                             paused = wasPaused; break;
                         case 18:
@@ -1902,10 +1932,10 @@ public class EmulatorActivity extends Activity {
                 del.setContentDescription("Borrar ranura " + slot);
                 del.setMinWidth(dp(48)); del.setMinHeight(dp(48));
                 del.setOnClickListener(v -> {
-                    stateFile(chosen).delete();
+                    boolean deleted = stateFile(chosen).delete();
                     stateThumbFile(chosen).delete();
                     if (dialogRef[0] != null) dialogRef[0].dismiss();
-                    toast("Ranura " + chosen + " borrada");
+                    toast(deleted ? "Ranura " + chosen + " borrada" : "No se pudo borrar la ranura " + chosen);
                     paused = wasPaused;
                 });
                 row.addView(del);
@@ -2093,7 +2123,7 @@ public class EmulatorActivity extends Activity {
         lifecyclePaused = false;
         startSensors();
         if (sessionStartMs <= 0) sessionStartMs = System.currentTimeMillis();
-        if (audio != null) try { audio.play(); } catch (Exception ignored) {}
+        if (audio != null && !paused) try { audio.play(); } catch (Exception ignored) {}
         hideSystemUi();
     }
 
@@ -2489,8 +2519,10 @@ public class EmulatorActivity extends Activity {
                     if (gestureDownY > getHeight() * 0.75f
                             && gestureDownY - e.getY() > dp(110)
                             && System.currentTimeMillis() - gestureDownMs < 600) {
-                        saveAutoState(); persistSave();
-                        toast("💾 Guardado rápido automático");
+                        boolean autoOk = prefs.estadoAutomatico() && saveAutoState();
+                        boolean savOk = persistSave();
+                        toast(savOk || autoOk ? "💾 Guardado rápido automático"
+                                : "No se pudo guardar");
                         releaseAll();
                         return true;
                     }
@@ -2563,8 +2595,14 @@ public class EmulatorActivity extends Activity {
             }
             boolean[] now = nowPressed;
             java.util.Arrays.fill(now, false);
-            if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) {
+            if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL
+                    && action != MotionEvent.ACTION_OUTSIDE) {
                 for (int p = 0; p < e.getPointerCount(); p++) {
+                    // El dedo que se levanta sigue en el evento POINTER_UP: si se
+                    // cuenta, su botón queda pegado hasta el próximo movimiento
+                    // del otro dedo (que puede estar quieto, p. ej. en la cruceta).
+                    if (action == MotionEvent.ACTION_POINTER_UP && p == e.getActionIndex())
+                        continue;
                     float x = e.getX(p), y = e.getY(p);
                     for (int i = 0; i < btns.length; i++) {
                         if (!visible(i)) continue;

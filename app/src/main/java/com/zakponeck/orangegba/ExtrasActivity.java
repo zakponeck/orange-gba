@@ -77,7 +77,7 @@ public class ExtrasActivity extends Activity {
         EditText tags=input("Etiquetas separadas por coma (ej. Pokémon, RPG, hack)",prefs.texto("tags:"+romFile.getName(),""),false);
         button("🏷 Guardar etiquetas",v->{prefs.set("tags:"+romFile.getName(),tags.getText().toString().trim());toast("Etiquetas guardadas; filtra desde 🏷 en biblioteca");});
         EditText notes=input("Notas / guía offline de este juego",readText(noteFile()),true);
-        button("📝 Guardar notas/guía",v->{writeText(noteFile(),notes.getText().toString());toast("Notas guardadas offline");});
+        button("📝 Guardar notas/guía",v->toast(writeText(noteFile(),notes.getText().toString())?"Notas guardadas offline":"No se pudieron guardar las notas"));
         button("📂 Importar guía .txt offline",v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("text/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,REQ_GUIDE);});
         counterView=text("👣 Encuentros: "+prefs.texto("enc:"+romFile.getName(),"0"));
         LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);box.addView(row);
@@ -194,7 +194,7 @@ public class ExtrasActivity extends Activity {
     private void tickTimer(){if(!timerRunning)return;long ms=timerAccum+System.currentTimeMillis()-timerStart;long s=ms/1000;timerView.setText(String.format(Locale.ROOT,"⏱ Temporizador: %02d:%02d",s/60,s%60));handler.postDelayed(this::tickTimer,1000);}
     private File noteFile(){File d=new File(getFilesDir(),"notes");d.mkdirs();return new File(d,romFile.getName()+".txt");}
     private String readText(File f){try{return new String(readAll(new FileInputStream(f)),StandardCharsets.UTF_8);}catch(Exception e){return "";}}
-    private void writeText(File f,String s){try(FileOutputStream o=new FileOutputStream(f)){o.write(s.getBytes(StandardCharsets.UTF_8));}catch(Exception ignored){}}
+    private boolean writeText(File f,String s){File tmp=new File(f.getAbsolutePath()+".tmp");try{if(f.getParentFile()!=null)f.getParentFile().mkdirs();try(FileOutputStream o=new FileOutputStream(tmp)){o.write(s.getBytes(StandardCharsets.UTF_8));o.getFD().sync();}if(tmp.renameTo(f))return true;File bak=new File(f.getAbsolutePath()+".bak");bak.delete();boolean movedOld=!f.exists()||f.renameTo(bak);if(movedOld&&tmp.renameTo(f)){bak.delete();return true;}if(movedOld&&bak.exists()&&!f.exists())bak.renameTo(f);tmp.delete();return false;}catch(Exception e){tmp.delete();return false;}}
     private void saveEditor(){
         File sav=new File(new File(getFilesDir(),"saves"),romFile.getName()+".sav");
         text("🛠 Editor de partida .sav: "+(sav.exists()?sav.length()+" bytes":"aún no hay .sav")+". Antes de escribir se crea respaldo con fecha en saves/respaldos-editor.");
@@ -279,11 +279,12 @@ public class ExtrasActivity extends Activity {
         try{File dir=new File(getFilesDir(),"versiones-respaldo");dir.mkdirs();File zip=makeBackupZip();File dst=new File(dir,"orange-gba-"+System.currentTimeMillis()+".zip");try(InputStream in=new FileInputStream(zip);OutputStream o=new FileOutputStream(dst)){copy(in,o);}pruneVersions(dir);return "🗂 Versión guardada: "+dst.getName();}catch(Exception e){return "❌ Versión: "+e.getMessage();}
     }
     private void pruneVersions(File dir){File[] f=dir.listFiles((d,n)->n.endsWith(".zip"));if(f==null||f.length<=5)return;Arrays.sort(f,Comparator.comparingLong(File::lastModified));for(int i=0;i<f.length-5;i++)f[i].delete();}
+    private void saveLocalVersionOrThrow()throws Exception{String r=saveLocalVersion();if(r.startsWith("❌"))throw new Exception("no se pudo guardar la versión local previa ("+r+")");}
     private void restoreLocalVersion(){
         File dir=new File(getFilesDir(),"versiones-respaldo");File[] f=dir.listFiles((d,n)->n.endsWith(".zip"));
         if(f==null||f.length==0){toast("Sin versiones locales todavía");return;}
         Arrays.sort(f,(a,b)->Long.compare(b.lastModified(),a.lastModified()));String[] names=new String[f.length];for(int i=0;i<f.length;i++)names[i]=f[i].getName();
-        new AlertDialog.Builder(this).setTitle("Restaurar versión local").setItems(names,(d,w)->new Thread(()->{try{saveLocalVersion();restoreBackupZip(f[w]);runOnUiThread(()->status.setText("✅ Versión restaurada: "+names[w]));}catch(Exception e){runOnUiThread(()->status.setText("❌ Restaurar: "+e.getMessage()));}}).start()).show();
+        new AlertDialog.Builder(this).setTitle("Restaurar versión local").setItems(names,(d,w)->new Thread(()->{try{saveLocalVersionOrThrow();restoreBackupZip(f[w]);runOnUiThread(()->status.setText("✅ Versión restaurada: "+names[w]));}catch(Exception e){runOnUiThread(()->status.setText("❌ Restaurar: "+e.getMessage()));}}).start()).show();
     }
     private void saveWebdav(EditText u,EditText user,EditText p){prefs.set("webdavUrl",u.getText().toString().trim());prefs.set("webdavUser",user.getText().toString().trim());prefs.set("webdavPass",p.getText().toString());}
     private void connectCloud(String provider,EditText idInput){
@@ -301,7 +302,7 @@ public class ExtrasActivity extends Activity {
         status.setText(upload?"Subiendo respaldo a "+name+"…":"Bajando respaldo de "+name+"…");
         new Thread(()->{try{
             if(upload)CloudOAuth.upload(this,provider);
-            else{File zip=CloudOAuth.download(this,provider);saveLocalVersion();restoreBackupZip(zip);}
+            else{File zip=CloudOAuth.download(this,provider);saveLocalVersionOrThrow();restoreBackupZip(zip);}
             runOnUiThread(()->status.setText(upload?"✅ Respaldo subido a "+name:"✅ Respaldo bajado de "+name+" y restaurado"));
         }catch(Exception e){runOnUiThread(()->status.setText("❌ "+name+": "+e.getMessage()));}}).start();
     }
@@ -313,28 +314,66 @@ public class ExtrasActivity extends Activity {
     }
     private void addDir(ZipOutputStream z,File dir,String prefix)throws Exception{
         if(!dir.exists())return;File[] fs=dir.listFiles();if(fs==null)return;
-        for(File f:fs){if(f.isDirectory()){addDir(z,f,prefix+"/"+f.getName());continue;}z.putNextEntry(new ZipEntry(prefix+"/"+f.getName()));try(InputStream in=new FileInputStream(f)){copy(in,z);}z.closeEntry();}
+        for(File f:fs){if(f.isDirectory()){addDir(z,f,prefix+"/"+f.getName());continue;}if(f.getName().endsWith(".tmp")||f.getName().endsWith(".bak")||f.getName().endsWith(".restore-tmp")||f.getName().endsWith(".restore-bak"))continue;z.putNextEntry(new ZipEntry(prefix+"/"+f.getName()));try(InputStream in=new FileInputStream(f)){copy(in,z);}z.closeEntry();}
     }
     private void restoreBackupZip(File zip)throws Exception{
-        try(ZipInputStream z=new ZipInputStream(new FileInputStream(zip))){
-            ZipEntry e;while((e=z.getNextEntry())!=null){
-                String name=e.getName();if(name.contains(".."))continue;
-                String[] parts=name.split("/",2);if(parts.length<2)continue;
-                if(!(parts[0].equals("saves")||parts[0].equals("states")||parts[0].equals("covers")||parts[0].equals("notes")))continue;
-                if(e.isDirectory()||parts[1].isEmpty())continue;
-                File base=new File(getFilesDir(),parts[0]).getCanonicalFile();
-                File dst=new File(base,parts[1]).getCanonicalFile();
-                if(!dst.getPath().startsWith(base.getPath()+File.separator))continue;
-                dst.getParentFile().mkdirs();
-                // Atómico y con tope (64 MB): un respaldo cortado o una bomba ZIP no dejan archivos a medias.
-                File tmp=new File(dst.getPath()+".tmp");long total=0;boolean ok=true;
-                try(FileOutputStream o=new FileOutputStream(tmp)){
-                    byte[] buf=new byte[65536];int n;
-                    while((n=z.read(buf))>0){total+=n;if(total>64L*1024*1024){ok=false;break;}o.write(buf,0,n);}
+        // Restauración en dos fases: primero se prepara TODO en temporales y se
+        // valida (tope por archivo y total, rutas canónicas); si algo falla o
+        // el ZIP no trae nada válido se lanza error y no se toca lo actual
+        // (antes se saltaba lo malo en silencio y se anunciaba ✅ a medias).
+        // Después se mueve cada archivo apartando el anterior para poder
+        // revertir si un movimiento falla a mitad.
+        Map<String,File[]> staged=new LinkedHashMap<>(); // destino -> [tmp, destino]
+        long totalAll=0;int entries=0;
+        try{
+            try(ZipInputStream z=new ZipInputStream(new FileInputStream(zip))){
+                ZipEntry e;while((e=z.getNextEntry())!=null){
+                    String name=e.getName().replace('\\','/');
+                    if(name.contains(".."))continue;
+                    String[] parts=name.split("/",2);if(parts.length<2)continue;
+                    if(!(parts[0].equals("saves")||parts[0].equals("states")||parts[0].equals("covers")||parts[0].equals("notes")||parts[0].equals("lua")))continue;
+                    if(e.isDirectory()||parts[1].isEmpty())continue;
+                    if(++entries>10000)throw new Exception("respaldo con demasiados archivos");
+                    File base=new File(getFilesDir(),parts[0]).getCanonicalFile();
+                    File dst=new File(base,parts[1]).getCanonicalFile();
+                    if(!dst.getPath().startsWith(base.getPath()+File.separator))
+                        throw new Exception("ruta no válida en el respaldo: "+name);
+                    dst.getParentFile().mkdirs();
+                    File tmp=new File(dst.getPath()+".restore-tmp");long total=0;
+                    try(FileOutputStream o=new FileOutputStream(tmp)){
+                        byte[] buf=new byte[65536];int n;
+                        while((n=z.read(buf))>0){
+                            total+=n;totalAll+=n;
+                            if(total>64L*1024*1024)throw new Exception("archivo demasiado grande en el respaldo: "+name);
+                            if(totalAll>1024L*1024*1024)throw new Exception("respaldo demasiado grande (más de 1 GB)");
+                            o.write(buf,0,n);
+                        }
+                        o.getFD().sync();
+                    }
+                    staged.put(dst.getPath(),new File[]{tmp,dst});
                 }
-                if(ok&&(!tmp.renameTo(dst)&&(!dst.delete()||!tmp.renameTo(dst))))ok=false;
-                if(!ok)tmp.delete();
             }
+            if(staged.isEmpty())throw new Exception("el respaldo no trae partidas/estados válidos");
+            List<File[]> done=new ArrayList<>(); // [destino, respaldoAnterior o null]
+            try{
+                for(File[] pair:staged.values()){
+                    File tmp=pair[0],dst=pair[1];
+                    File bak=new File(dst.getPath()+".restore-bak");bak.delete();
+                    boolean hadOld=dst.exists();
+                    if(hadOld&&!dst.renameTo(bak))throw new Exception("no se pudo apartar "+dst.getName());
+                    if(!tmp.renameTo(dst)){
+                        if(hadOld)bak.renameTo(dst);
+                        throw new Exception("no se pudo restaurar "+dst.getName());
+                    }
+                    done.add(new File[]{dst,hadOld?bak:null});
+                }
+            }catch(Exception ex){
+                for(File[] d:done){d[0].delete();if(d[1]!=null)d[1].renameTo(d[0]);}
+                throw ex;
+            }
+            for(File[] d:done)if(d[1]!=null)d[1].delete();
+        }finally{
+            for(File[] pair:staged.values())pair[0].delete();
         }
     }
     private void syncWebdav(boolean upload){
@@ -345,7 +384,7 @@ public class ExtrasActivity extends Activity {
             String user=prefs.texto("webdavUser","");if(!user.isEmpty())c.setRequestProperty("Authorization","Basic "+Base64.encodeToString((user+":"+prefs.texto("webdavPass","")).getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP));
             if(upload){File zip=makeBackupZip();c.setRequestMethod("PUT");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/zip");try(OutputStream o=c.getOutputStream();InputStream in=new FileInputStream(zip)){copy(in,o);}}
             int code=c.getResponseCode();if(code<200||code>=300)throw new Exception("HTTP "+code);
-            if(!upload){File tmp=new File(getCacheDir(),"webdav-bajada.zip");try(InputStream in=c.getInputStream();FileOutputStream o=new FileOutputStream(tmp)){copy(in,o);}saveLocalVersion();restoreBackupZip(tmp);}
+            if(!upload){File tmp=new File(getCacheDir(),"webdav-bajada.zip");try(InputStream in=c.getInputStream();FileOutputStream o=new FileOutputStream(tmp)){copy(in,o);}saveLocalVersionOrThrow();restoreBackupZip(tmp);}
             runOnUiThread(()->status.setText(upload?"✅ Respaldo subido a WebDAV":"✅ Respaldo bajado y restaurado"));
         }catch(Exception e){runOnUiThread(()->status.setText("❌ WebDAV: "+e.getMessage()));}}).start();
     }
@@ -363,7 +402,7 @@ public class ExtrasActivity extends Activity {
         text("Lua real (LuaJ, Lua 5.2) en caja de arena: sin archivos ni internet. En el juego ☰ → Ejecutar script Lua controla botones. API: orange.press(\"A\"), orange.release(\"A\"), orange.tap(\"A\",10), orange.wait(60), orange.peek(0x123), orange.log(\"hola\"), print(...).");
         String def="-- Ejemplo: pulsa A, espera 1 segundo, registra RAM\norange.tap(\"A\", 10)\norange.wait(60)\nprint(\"RAM[0]=\", orange.peek(0))\n";
         EditText script=input("Script Lua de este juego",luaFile().exists()?readText(luaFile()):def,true);
-        button("🌙 Guardar script Lua",v->{writeText(luaFile(),script.getText().toString());toast("Script Lua guardado");});
+        button("🌙 Guardar script Lua",v->toast(writeText(luaFile(),script.getText().toString())?"Script Lua guardado":"No se pudo guardar el script Lua"));
         button("▶ Probar script aquí (sin botones)",v->{writeText(luaFile(),script.getText().toString());status.setText("Ejecutando Lua…");new Thread(()->{String out=LuaRunner.run(script.getText().toString(),new LuaRunner.Host(){public void press(String b,boolean d){}public int peek(int o){return -1;}public void log(String l){}public boolean stopped(){return false;}});runOnUiThread(()->status.setText(out));}).start();});
     }
     private void ocrSection(){
@@ -443,7 +482,7 @@ public class ExtrasActivity extends Activity {
         if(res!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
         if(req==REQ_GUIDE&&romFile!=null){
-            new Thread(()->{try{String s=new String(readAll(getContentResolver().openInputStream(uri)),StandardCharsets.UTF_8);writeText(noteFile(),s);runOnUiThread(()->{toast("Guía importada offline");build();});}catch(Exception e){runOnUiThread(()->toast("No se pudo importar guía"));}}).start();
+            new Thread(()->{try{String s=new String(readAll(getContentResolver().openInputStream(uri)),StandardCharsets.UTF_8);if(!writeText(noteFile(),s))throw new Exception("write");runOnUiThread(()->{toast("Guía importada offline");build();});}catch(Exception e){runOnUiThread(()->toast("No se pudo importar guía"));}}).start();
         } else if(req==REQ_PATCH&&romFile!=null){
             String name=queryName(uri);
             new Thread(()->{try{
@@ -480,7 +519,7 @@ public class ExtrasActivity extends Activity {
                 }
                 if(found==null)throw new Exception("no hay orange-gba-respaldo.zip en la carpeta");
                 File tmp=new File(getCacheDir(),"carpeta-bajada.zip");try(InputStream in=getContentResolver().openInputStream(found);FileOutputStream o=new FileOutputStream(tmp)){copy(in,o);}
-                saveLocalVersion();restoreBackupZip(tmp);
+                saveLocalVersionOrThrow();restoreBackupZip(tmp);
             }
             runOnUiThread(()->status.setText(upload?"✅ Respaldo subido a la carpeta":"✅ Respaldo bajado de la carpeta"));
         }catch(Exception e){runOnUiThread(()->status.setText("❌ Carpeta: "+e.getMessage()));}}).start();

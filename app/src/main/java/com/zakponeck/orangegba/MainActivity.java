@@ -2760,26 +2760,30 @@ public class MainActivity extends Activity {
             addDirToZip(zip, new File(getFilesDir(), "saves"), "saves/");
             addDirToZip(zip, new File(getFilesDir(), "states"), "states/");
             addDirToZip(zip, coverDir, "covers/");
+            addDirToZip(zip, new File(getFilesDir(), "notes"), "notes/");
             return true;
         } catch (Exception e) { return false; }
     }
 
     private boolean importBackup(Uri uri) {
-        int count = 0;
+        int count = 0, failed = 0;
         try (ZipInputStream zip = new ZipInputStream(getContentResolver().openInputStream(uri))) {
-            ZipEntry entry; byte[] buf = new byte[65536];
+            ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 String name = entry.getName().replace('\\', '/');
-                if (entry.isDirectory() || !(name.startsWith("saves/") || name.startsWith("states/") || name.startsWith("covers/"))) continue;
+                if (entry.isDirectory() || !(name.startsWith("saves/") || name.startsWith("states/")
+                        || name.startsWith("covers/") || name.startsWith("notes/"))) continue;
                 String base = new File(name).getName();
-                if (base.isEmpty()) continue;
+                if (base.isEmpty()) { failed++; continue; }
                 File dir = new File(getFilesDir(), name.substring(0, name.indexOf('/')));
                 dir.mkdirs();
-                // Atómico: un respaldo cortado no deja partidas a medias.
+                // Atómico por archivo; y si una entrada falla o el ZIP se corta,
+                // no se anuncia éxito con una restauración a medias.
                 if (writeStreamAtomic(zip, new File(dir, base), 64L * 1024 * 1024)) count++;
+                else failed++;
             }
-        } catch (Exception ignored) {}
-        return count > 0;
+        } catch (Exception e) { failed++; }
+        return count > 0 && failed == 0;
     }
 
     private String queryName(Uri uri) {
@@ -2813,14 +2817,16 @@ public class MainActivity extends Activity {
             }
             if (total == 0) { tmp.delete(); return false; }
             if (tmp.renameTo(dst)) return true;
-            // Algunos sistemas no renombran sobre un destino existente.
-            try (FileInputStream tin = new FileInputStream(tmp);
-                 FileOutputStream out = new FileOutputStream(dst)) {
-                int n;
-                while ((n = tin.read(buf)) > 0) out.write(buf, 0, n);
-            }
+            // Algunos sistemas no renombran sobre un destino existente: apartar
+            // el viejo y restaurar si el nuevo no entra (copiar encima lo
+            // destruía si la copia fallaba a mitad).
+            File bak = new File(dst.getAbsolutePath() + ".bak");
+            bak.delete();
+            boolean movedOld = !dst.exists() || dst.renameTo(bak);
+            if (movedOld && tmp.renameTo(dst)) { bak.delete(); return true; }
+            if (movedOld && bak.exists() && !dst.exists()) bak.renameTo(dst);
             tmp.delete();
-            return true;
+            return false;
         } catch (Exception e) {
             tmp.delete();
             return false;
@@ -2879,14 +2885,16 @@ public class MainActivity extends Activity {
             return;
         }
         if (!tmp.renameTo(coverFile(rom))) {
-            // Sin borrar la carátula anterior antes de tener la nueva segura.
-            try (FileInputStream in = new FileInputStream(tmp);
-                 FileOutputStream out = new FileOutputStream(coverFile(rom))) {
-                byte[] buf = new byte[65536]; int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                out.getFD().sync();
-            } catch (Exception ignored) {}
-            tmp.delete();
+            // Apartar la carátula anterior y restaurarla si la nueva no entra.
+            File dst = coverFile(rom);
+            File bak = new File(dst.getAbsolutePath() + ".bak");
+            bak.delete();
+            boolean movedOld = !dst.exists() || dst.renameTo(bak);
+            if (movedOld && tmp.renameTo(dst)) bak.delete();
+            else {
+                if (movedOld && bak.exists() && !dst.exists()) bak.renameTo(dst);
+                tmp.delete();
+            }
         }
         File cf = coverFile(rom);
         if (cf.exists()) coverMetaCache.put(rom.getName(),

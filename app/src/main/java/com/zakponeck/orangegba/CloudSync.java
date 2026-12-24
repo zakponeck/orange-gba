@@ -33,6 +33,9 @@ public final class CloudSync {
         if (fs == null) return;
         for (File f : fs) {
             if (f.isDirectory()) { addDir(z, f, prefix + "/" + f.getName()); continue; }
+            String n = f.getName();
+            if (n.endsWith(".tmp") || n.endsWith(".bak") || n.endsWith(".restore-tmp")
+                    || n.endsWith(".restore-bak")) continue; // temporales, nunca al respaldo
             z.putNextEntry(new ZipEntry(prefix + "/" + f.getName()));
             try (InputStream in = new FileInputStream(f)) { copy(in, z); }
             z.closeEntry();
