@@ -273,6 +273,18 @@ public final class SafeLogicTest {
         check("2 GB".equals(SafeLogic.formatBytes(2L * 1024L * 1024L * 1024L)),
                 "gigabytes exactos");
         check("0 B".equals(SafeLogic.formatBytes(-99)), "bytes negativos acotados");
+        check(SafeLogic.isDrawerOpenSwipe(10f, 90f, 20f, 84f, 192f) == false,
+                "deslizar corto no abre menú");
+        check(SafeLogic.isDrawerOpenSwipe(10f, 210f, 30f, 84f, 192f),
+                "deslizar desde borde abre menú");
+        check(!SafeLogic.isDrawerOpenSwipe(300f, 210f, 30f, 84f, 192f),
+                "deslizar lejos del borde no abre menú");
+        check(!SafeLogic.isDrawerOpenSwipe(10f, 210f, 300f, 84f, 192f),
+                "deslizar vertical no abre menú");
+        check(SafeLogic.isDrawerCloseSwipe(-210f, 30f, 192f),
+                "deslizar izquierda cierra menú");
+        check(!SafeLogic.isDrawerCloseSwipe(210f, 30f, 192f),
+                "deslizar derecha no cierra menú");
     }
 
     private static void deleteTree(File file) {

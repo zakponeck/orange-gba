@@ -20,6 +20,7 @@ import android.provider.Settings;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
@@ -103,6 +104,8 @@ public class MainActivity extends Activity {
     private android.widget.FrameLayout frameRoot;
     private android.widget.FrameLayout.LayoutParams drawerLp;
     private int insetL, insetT, insetB;
+    private float drawerDownX, drawerDownY;
+    private boolean drawerSwipeHandled = false;
     /** Evita el doble refresh de arranque (buildUi + onResume seguidos). */
     private long lastRefreshMs = 0;
     /** Texto de búsqueda normalizado por juego: teclear no re-normaliza 196 nombres. */
@@ -728,6 +731,69 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
 
+    /** Menú lateral deslizable de verdad: → desde el borde abre, ← cierra. */
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                drawerDownX = event.getX();
+                drawerDownY = event.getY();
+                drawerSwipeHandled = false;
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (!drawerSwipeHandled) {
+                    float dx = event.getX() - drawerDownX;
+                    float dy = event.getY() - drawerDownY;
+                    if (!drawerOpen && SafeLogic.isDrawerOpenSwipe(
+                            drawerDownX, dx, dy, dp(28), dp(64))) {
+                        drawerSwipeHandled = true;
+                        openDrawer();
+                        return true;
+                    }
+                    if (drawerOpen && SafeLogic.isDrawerCloseSwipe(dx, dy, dp(64))) {
+                        drawerSwipeHandled = true;
+                        closeDrawer(true);
+                        return true;
+                    }
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (drawerSwipeHandled) {
+                    drawerSwipeHandled = false;
+                    return true;
+                }
+                break;
+            default:
+                break;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    /** 🔎 de la cabecera: abre ☰ y deja el buscador listo para escribir. */
+    private void openDrawerSearch() {
+        openDrawer();
+        if (searchInput != null) searchInput.post(() -> {
+            searchInput.requestFocus();
+            searchInput.setSelection(searchInput.getText().length());
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(searchInput,
+                    android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    /** ▶ de la cabecera: sigue el último juego sin buscarlo en la lista. */
+    private void continueRecentGame() {
+        File recent = mostRecentRom();
+        if (recent == null || !recent.isFile()) {
+            Toast.makeText(this, "Aún no has jugado ningún juego",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        play(recent);
+    }
+
     private void showMultiplayerMenu() {
         new AlertDialog.Builder(this)
                 .setTitle("🔗 Multijugador")
@@ -923,6 +989,7 @@ public class MainActivity extends Activity {
         title.setTextColor(Color.WHITE);
         title.setTextSize(19);
         title.setMaxLines(1);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         titles.addView(title);
         subtitle = new TextView(this);
@@ -933,6 +1000,26 @@ public class MainActivity extends Activity {
         titles.addView(subtitle);
         header.addView(titles, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        // Acciones frecuentes visibles sin abrir ☰: buscar, azar y continuar.
+        // La biblioteca sigue arriba; son iconos compactos en la cabecera.
+        Button searchBtn = chip("🔎");
+        searchBtn.setTextSize(16);
+        searchBtn.setContentDescription("Buscar en la biblioteca");
+        searchBtn.setOnClickListener(v -> openDrawerSearch());
+        Button randomBtn = chip("🎲");
+        randomBtn.setTextSize(16);
+        randomBtn.setContentDescription("Juego al azar de la vista actual");
+        randomBtn.setOnClickListener(v -> playRandomGame());
+        Button continueBtn = chip("▶");
+        continueBtn.setTextSize(16);
+        continueBtn.setContentDescription("Continuar el último juego");
+        continueBtn.setOnClickListener(v -> continueRecentGame());
+        for (Button quick : new Button[]{searchBtn, randomBtn, continueBtn}) {
+            LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            qlp.leftMargin = dp(6);
+            header.addView(quick, qlp);
+        }
         root.addView(header);
         // Biblioteca arriba: sin filas de menú tapando portadas. Buscar,
         // filtros, continuar y todo lo demás está en la sidebar (☰),
@@ -1113,7 +1200,7 @@ public class MainActivity extends Activity {
     /** Versión real instalada (nunca queda vieja en los créditos). */
     private String appVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (Exception e) { return "1.36"; }
+        catch (Exception e) { return "1.37"; }
     }
 
     @Override protected void onDestroy() {
@@ -1210,12 +1297,12 @@ public class MainActivity extends Activity {
             }
         }
         if (subtitle != null) subtitle.setText(totalRoms == 0
-                ? "Emulador GBA/GB/GBC · núcleo mGBA · menú en ☰"
+                ? "Emulador GBA/GB/GBC · núcleo mGBA · ☰ o desliza →"
                 : totalRoms + (totalRoms == 1 ? " juego" : " juegos")
                         + " · mostrando " + roms.size()
                         + (!searchQuery.isEmpty() ? " · 🔎 «" + searchQuery + "» (☰ para limpiar)"
                                 : hasActiveLibraryFilters() ? " · filtros activos (☰ para limpiar)"
-                                : " · menú en ☰"));
+                                : " · ☰ o desliza →"));
         if (emptyAdd != null) {
             boolean clearFilters = totalRoms > 0 && roms.isEmpty()
                     && hasActiveLibraryFilters();
@@ -1585,6 +1672,7 @@ public class MainActivity extends Activity {
                 holder.cell.setPadding(dp(6), dp(6), dp(6), dp(6));
                 GradientDrawable bg = new GradientDrawable();
                 bg.setColor(0x22FFFFFF); bg.setCornerRadius(dp(14));
+                bg.setStroke(dp(1), 0x22FFFFFF);
                 holder.cell.setBackground(bg);
                 holder.img = new ImageView(MainActivity.this);
                 holder.img.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -1657,7 +1745,8 @@ public class MainActivity extends Activity {
                 GradientDrawable cellBg = new GradientDrawable();
                 cellBg.setColor(highlighted ? 0x38FFFFFF : 0x22FFFFFF);
                 cellBg.setCornerRadius(dp(14));
-                if (highlighted) cellBg.setStroke(dp(2), acento());
+                cellBg.setStroke(dp(highlighted ? 2 : 1),
+                        highlighted ? acento() : 0x22FFFFFF);
                 holder.cell.setBackground(cellBg);
             }
             String name = RomPresentation.displayName(rom);

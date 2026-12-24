@@ -324,6 +324,18 @@ final class SafeLogic {
         return number + " " + units[unit];
     }
 
+    // ---------- Menú lateral deslizable ----------
+    /** Deslizar → desde el borde izquierdo abre el menú (sin robar scroll). */
+    static boolean isDrawerOpenSwipe(float downX, float dx, float dy,
+                                     float edgePx, float minDxPx) {
+        return downX <= edgePx && dx >= minDxPx && Math.abs(dy) <= minDxPx * 0.75f;
+    }
+
+    /** Deslizar ← con el menú abierto lo cierra. */
+    static boolean isDrawerCloseSwipe(float dx, float dy, float minDxPx) {
+        return dx <= -minDxPx && Math.abs(dy) <= minDxPx * 0.75f;
+    }
+
     static Set<Long> parseDays(String raw) {
         TreeSet<Long> out = new TreeSet<>();
         if (raw == null) return out;

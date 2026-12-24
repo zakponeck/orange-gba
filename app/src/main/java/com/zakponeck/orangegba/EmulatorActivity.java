@@ -99,6 +99,8 @@ public class EmulatorActivity extends Activity {
     private long lastRecordMs = 0;
     private TextView fpsView;
     private LinearLayout topBar;
+    private Button pauseBtn, speedBtn;
+    private String topPauseLabel = "", topSpeedLabel = "";
     private int lastLayoutW = 0, lastLayoutH = 0;
     private boolean lastVertical = true, relayouting = false;
     private long fpsWindowStart = System.nanoTime(), fpsFrames = 0;
@@ -207,6 +209,15 @@ public class EmulatorActivity extends Activity {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.END);
         top.setPadding(dp(8), dp(8), dp(8), 0);
+        // Pausa y velocidad visibles en juego, sin abrir el menú completo.
+        speedBtn = smallButton(speedLabel(), "Velocidad del juego");
+        speedBtn.setTextSize(13);
+        speedBtn.getLayoutParams().width = dp(56);
+        speedBtn.setOnClickListener(v -> cycleSpeed());
+        top.addView(speedBtn);
+        pauseBtn = smallButton("⏸", "Pausar juego");
+        pauseBtn.setOnClickListener(v -> togglePause());
+        top.addView(pauseBtn);
         Button rewind = smallButton("↶", "Rebobinar 5 segundos");
         rewind.setOnClickListener(v -> rewindSeconds(5));
         top.addView(rewind);
@@ -349,6 +360,37 @@ public class EmulatorActivity extends Activity {
         lp.leftMargin = dp(6);
         b.setLayoutParams(lp);
         return b;
+    }
+
+    /** ⏸/▶ visible: pausa sin menú y suelta botones para que no queden pegados. */
+    private void togglePause() {
+        paused = !paused;
+        if (paused && controls != null) controls.releaseAll();
+        updateTopButtons();
+        toast(paused ? "⏸ Pausado" : "▶ Continuando");
+    }
+
+    /** Velocidad visible: x0.25 → x0.5 → x1 → x2 → x4 → x8. */
+    private void cycleSpeed() {
+        speedIndex = (speedIndex + 1) % SPEEDS.length;
+        updateTopButtons();
+        toast("Velocidad " + speedLabel());
+    }
+
+    /** Etiquetas de pausa/velocidad siempre al día, también tras el menú ☰. */
+    private void updateTopButtons() {
+        String pauseLabel = paused ? "▶" : "⏸";
+        if (pauseBtn != null && !pauseLabel.equals(topPauseLabel)) {
+            topPauseLabel = pauseLabel;
+            pauseBtn.setText(pauseLabel);
+            pauseBtn.setContentDescription(paused ? "Continuar juego" : "Pausar juego");
+        }
+        String speed = speedLabel();
+        if (speedBtn != null && !speed.equals(topSpeedLabel)) {
+            topSpeedLabel = speed;
+            speedBtn.setText(speed);
+            speedBtn.setContentDescription("Velocidad del juego " + speed);
+        }
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -701,6 +743,7 @@ public class EmulatorActivity extends Activity {
                     Bitmap toShow = bitmap;
                     runOnUiThread(() -> {
                         uiPending = false;
+                        updateTopButtons();
                         screen.setImageBitmap(toShow);
                         // Fondo ambiental: actualizar 1 vez/s basta y ahorra batería.
                         if (prefs.marco() == 1 && fillBackground != null && (++uiFrameCount % 60 == 0)) {
@@ -1559,12 +1602,13 @@ public class EmulatorActivity extends Activity {
                 "🏆 RetroAchievements de este juego",
                 "🚪 Salir (guarda partida y estado)"};
         new AlertDialog.Builder(this)
-                .setTitle(romFile.getName())
+                .setTitle(RomPresentation.displayName(romFile))
                 .setItems(opts, (d, w) -> {
                     switch (w) {
-                        case 0: paused = !wasPaused; break;
+                        case 0: paused = !wasPaused; updateTopButtons(); break;
                         case 1:
                             speedIndex = (speedIndex + 1) % SPEEDS.length;
+                            updateTopButtons();
                             toast("Velocidad " + speedLabel());
                             paused = wasPaused; break;
                         case 2: rewindSeconds(5); paused = wasPaused; break;

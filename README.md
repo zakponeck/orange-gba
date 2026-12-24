@@ -23,6 +23,14 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.37 (pulido)
+
+- **Acciones rápidas visibles en la cabecera**: 🔎 buscar (abre ☰ con el buscador listo para escribir), 🎲 juego al azar de la vista actual y ▶ continuar el último juego, sin abrir el menú lateral ni tapar portadas.
+- **Menú lateral deslizable de verdad**: desliza → desde el borde izquierdo para abrir ☰ y ← para cerrarlo, además del botón, ✕, tocar fuera y Atrás. El gesto exige borde y recorrido horizontal, así no roba el desplazamiento de la biblioteca.
+- **Pausa y velocidad visibles en juego**: botones ⏸/▶ y velocidad (x0.25–x8) arriba junto a ↶ y ☰, sincronizados si pausas o cambias velocidad desde el menú; pausar suelta los botones táctiles.
+- Título del menú en juego con el nombre legible del juego (no el nombre de archivo) y tarjetas de biblioteca con borde sutil.
+- Pruebas JVM nuevas para el gesto del menú lateral. Misma firma, instala encima conservando biblioteca, partidas y estados. Créditos zakponeck + vargvikernes05@gmail.com, núcleo mGBA MPL-2.0. Sin juegos ni BIOS. Compilado/publicado no es probado en teléfono.
+
 ## Novedades 1.36 (pulido)
 
 - **🎲 Juego al azar · vista actual** en la barra lateral ☰ → JUGAR: elige solo entre los juegos visibles con la búsqueda, sistema, colección, etiqueta y vista actuales; si la vista está vacía explica cómo salir del filtro.
