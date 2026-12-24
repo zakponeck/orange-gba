@@ -23,6 +23,15 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.33
+
+- **🔊 Audio y compatibilidad** en Ajustes: filtro de audio suave tipo consola real, optimización de bucles inactivos (equilibrada, más velocidad o máxima compatibilidad), bordes de Super Game Boy y permitir/bloquear direcciones opuestas a la vez.
+- Restaurar respaldo (EXTRAS) ahora es atómico y con tope de 64 MB por archivo: un ZIP cortado o malicioso no deja partidas a medias.
+- Restaurar/importar respaldo ya no anuncia éxito a medias: si una entrada falla, el ZIP se corta o no trae nada válido, avisa error y no toca lo actual; antes de bajar de nube/carpeta exige guardar la versión local previa.
+- Multitáctil: al levantar un dedo su botón se suelta al instante (antes podía quedar pegado si el otro dedo estaba quieto); abrir el menú o perder foco también suelta todos los botones.
+- Pausa (menú o doble toque) calla el audio encolado al instante y al continuar no se oye audio viejo; si el audio no puede iniciar, el juego sigue sin sonido en vez de cerrarse.
+- Guardado rápido, notas, script Lua y guía importada solo dicen «guardado» si de verdad se escribió; las escrituras atómicas ya no destruyen el archivo anterior si el renombrado falla.
+
 ## Novedades 1.32
 
 - **↺ Reiniciar juego visible arriba** en el menú en juego, justo tras
