@@ -904,11 +904,12 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
                         || p.getPort() != peerUdpPort) continue;
                 packetLen = p.getLength();
             }
-            lastPacketAt = System.currentTimeMillis();
-            disconnectWarned = false;
             ByteBuffer bb = ByteBuffer.wrap(buf, 0, packetLen);
             if (bb.remaining() < 3 || bb.getShort() != (short) 0x4F47) continue;
             int type = bb.get();
+            if (type != 1 && type != 2) continue;
+            lastPacketAt = System.currentTimeMillis();
+            disconnectWarned = false;
             if (type == 2) {
                 if (bb.remaining() < 1) continue;
                 int code = bb.get();
@@ -926,7 +927,8 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
             if (ack > peerAck) peerAck = ack;
             int start = bb.getInt();
             int count = bb.get() & 0xFF;
-            for (int i = 0; i < count && bb.remaining() >= 2; i++) {
+            if (!SafeLogic.validInputPacket(start, count, bb.remaining(), remoteContiguous, RING)) continue;
+            for (int i = 0; i < count; i++) {
                 int mask = bb.getShort() & 0xFFFF;
                 int frame = start + i;
                 if (frame > remoteContiguous && !remoteHave[frame % RING]) {

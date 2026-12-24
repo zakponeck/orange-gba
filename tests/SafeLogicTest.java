@@ -17,6 +17,8 @@ public final class SafeLogicTest {
         testPokemon();
         testTurboAndStreak();
         testEpochDay();
+        testUrlSafety();
+        testPackets();
         System.out.println("SafeLogicTest OK: " + checks + " comprobaciones");
     }
 
@@ -161,6 +163,29 @@ public final class SafeLogicTest {
             check(SafeLogic.epochDay(ms, off) == esperado, "epochDay " + ms + "/" + off);
         }
         check(SafeLogic.epochDay(0L, -1L) == -1L, "epochDay antes de medianoche local");
+    }
+
+    private static void testUrlSafety() throws Exception {
+        UrlSafety.requireSafeForCredentials("https://dav.example.com/x.zip", true);
+        UrlSafety.requireSafeForCredentials("http://192.168.1.5:8080/x.zip", true);
+        UrlSafety.requireSafeForCredentials("http://10.0.0.2/x.zip", true);
+        UrlSafety.requireSafeForCredentials("http://172.20.0.2/x.zip", true);
+        UrlSafety.requireSafeForCredentials("http://localhost:8080/x.zip", true);
+        UrlSafety.requireSafeForCredentials("http://dav.example.com/x.zip", false);
+        check(UrlSafety.isLocalHost("192.168.0.1") && !UrlSafety.isLocalHost("8.8.8.8"), "red local");
+        check(!UrlSafety.isLocalHost("192.168.0.999") && !UrlSafety.isLocalHost("evil192.168.0.1.com"), "host tramposo");
+        expectFail(() -> UrlSafety.requireSafeForCredentials("http://dav.example.com/x.zip", true), "http público con clave");
+        expectFail(() -> UrlSafety.requireSafeForCredentials("ftp://192.168.1.5/x", true), "esquema no http");
+        expectFail(() -> UrlSafety.requireSafeForCredentials("no es url", true), "url inválida");
+    }
+
+    private static void testPackets() {
+        check(SafeLogic.validInputPacket(100, 64, 128, 90, 8192), "paquete válido");
+        check(SafeLogic.validInputPacket(0, 0, 0, 0, 8192), "paquete vacío");
+        check(!SafeLogic.validInputPacket(-1, 1, 2, 0, 8192), "start negativo");
+        check(!SafeLogic.validInputPacket(999999, 1, 2, 0, 8192), "start futuro absurdo");
+        check(!SafeLogic.validInputPacket(0, 65, 200, 0, 8192), "conteo excesivo");
+        check(!SafeLogic.validInputPacket(0, 10, 10, 0, 8192), "bytes insuficientes");
     }
 
     private static void testTurboAndStreak() {

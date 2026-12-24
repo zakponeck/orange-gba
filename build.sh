@@ -13,7 +13,8 @@ export PATH="$JAVA_HOME/bin:$PATH"
 if [ -f tests/SafeLogicTest.java ]; then
   TEST_OUT="$(mktemp -d)"
   javac -encoding UTF-8 -d "$TEST_OUT" \
-    app/src/main/java/com/zakponeck/orangegba/SafeLogic.java tests/SafeLogicTest.java
+    app/src/main/java/com/zakponeck/orangegba/SafeLogic.java \
+    app/src/main/java/com/zakponeck/orangegba/UrlSafety.java tests/SafeLogicTest.java
   java -cp "$TEST_OUT" com.zakponeck.orangegba.SafeLogicTest
   rm -rf "$TEST_OUT"
 fi

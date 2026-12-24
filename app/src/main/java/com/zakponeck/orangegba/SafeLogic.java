@@ -245,6 +245,21 @@ final class SafeLogic {
         return new PokemonResult(valid, total, repaired);
     }
 
+    // ---------- Paquetes multijugador ----------
+    /**
+     * Valida un paquete de entradas antes de tocar el anillo: cuadro inicial
+     * no negativo y no absurdamente futuro, conteo acotado (el emisor manda
+     * máx. 64) y bytes suficientes para cada máscara. Sin esto, un paquete
+     * dañado/hostil con start negativo cerraba el hilo de recepción
+     * (frame % RING negativo) y la partida quedaba congelada sin aviso.
+     */
+    static boolean validInputPacket(int start, int count, int remainingBytes,
+                                    int contiguous, int ring) {
+        if (ring <= 0 || count < 0 || count > 64) return false;
+        if (start < 0 || start > contiguous + ring) return false;
+        return remainingBytes >= count * 2;
+    }
+
     // ---------- Fecha local sin java.time (API 26) ----------
     /** Día local (días desde 1970) para un instante y desfase de zona dados. */
     static long epochDay(long millis, long offsetMillis) {

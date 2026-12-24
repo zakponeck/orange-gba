@@ -1,6 +1,7 @@
 // Orange GBA — puente libretro propio (MIT) hacia el núcleo mGBA (MPL-2.0).
 // El núcleo se carga con dlopen desde libmgba.so incluido en el APK.
 #include <jni.h>
+#include <stdio.h>
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>

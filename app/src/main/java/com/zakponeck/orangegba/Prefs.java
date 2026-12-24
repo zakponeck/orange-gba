@@ -131,6 +131,7 @@ public class Prefs {
         e.apply();
     }
     public String texto(String k, String def) { return sp.getString(k, def); }
+    public void borrar(String k) { sp.edit().remove(k).apply(); }
     public void set(String k, long v) { sp.edit().putLong(k, v).apply(); }
     public void set(String k, float v) { sp.edit().putFloat(k, v).apply(); }
     public void set(String k, String v) { sp.edit().putString(k, v).apply(); }

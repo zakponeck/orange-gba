@@ -1063,7 +1063,7 @@ public class MainActivity extends Activity {
     /** Versión real instalada (nunca queda vieja en los créditos). */
     private String appVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (Exception e) { return "1.34"; }
+        catch (Exception e) { return "1.35"; }
     }
 
     @Override protected void onDestroy() {
@@ -2747,6 +2747,9 @@ public class MainActivity extends Activity {
         byte[] buf = new byte[65536];
         for (File f : files) {
             if (f.isDirectory()) { addDirToZip(zip, f, prefix + f.getName() + "/"); continue; }
+            String fn = f.getName();
+            if (fn.endsWith(".tmp") || fn.endsWith(".bak") || fn.endsWith(".restore-tmp")
+                    || fn.endsWith(".restore-bak")) continue;
             zip.putNextEntry(new ZipEntry(prefix + f.getName()));
             try (FileInputStream in = new FileInputStream(f)) {
                 int n; while ((n = in.read(buf)) > 0) zip.write(buf, 0, n);
@@ -2761,6 +2764,7 @@ public class MainActivity extends Activity {
             addDirToZip(zip, new File(getFilesDir(), "states"), "states/");
             addDirToZip(zip, coverDir, "covers/");
             addDirToZip(zip, new File(getFilesDir(), "notes"), "notes/");
+            addDirToZip(zip, new File(getFilesDir(), "lua"), "lua/");
             return true;
         } catch (Exception e) { return false; }
     }
@@ -2772,7 +2776,7 @@ public class MainActivity extends Activity {
             while ((entry = zip.getNextEntry()) != null) {
                 String name = entry.getName().replace('\\', '/');
                 if (entry.isDirectory() || !(name.startsWith("saves/") || name.startsWith("states/")
-                        || name.startsWith("covers/") || name.startsWith("notes/"))) continue;
+                        || name.startsWith("covers/") || name.startsWith("notes/") || name.startsWith("lua/"))) continue;
                 String base = new File(name).getName();
                 if (base.isEmpty()) { failed++; continue; }
                 File dir = new File(getFilesDir(), name.substring(0, name.indexOf('/')));

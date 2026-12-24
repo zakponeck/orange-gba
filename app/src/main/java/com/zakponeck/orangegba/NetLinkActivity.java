@@ -748,7 +748,7 @@ public class NetLinkActivity extends Activity {
             int sender = bb.get();
             int packetPlayers = bb.get();
             if (sender < 0 || sender >= players || sender == localPlayer
-                    || packetPlayers != players) continue;
+                    || packetPlayers != players || (type != 1 && type != 2)) continue;
             if (host) {
                 // Aprender/actualizar la dirección UDP del invitado (NAT).
                 guestAddr[sender] = packet.getAddress();
@@ -780,7 +780,8 @@ public class NetLinkActivity extends Activity {
             if (acks[localPlayer] > ackForMe[sender]) ackForMe[sender] = acks[localPlayer];
             int start = bb.getInt();
             int count = bb.get() & 0xFF;
-            for (int i = 0; i < count && bb.remaining() >= 2; i++) {
+            if (!SafeLogic.validInputPacket(start, count, bb.remaining(), contiguous[sender], RING)) continue;
+            for (int i = 0; i < count; i++) {
                 int mask = bb.getShort() & 0xFFFF;
                 int frame = start + i;
                 if (frame > contiguous[sender] && !remoteHave[sender][frame % RING]) {

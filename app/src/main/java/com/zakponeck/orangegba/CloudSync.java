@@ -69,13 +69,15 @@ public final class CloudSync {
     public static void upload(Context ctx, Prefs prefs) throws Exception {
         String url = prefs.texto("webdavUrl", "");
         if (url.isEmpty()) throw new Exception("Pon la URL WebDAV");
+        String user0 = prefs.texto("webdavUser", "");
+        UrlSafety.requireSafeForCredentials(url, !user0.isEmpty());
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(20000);
         c.setReadTimeout(60000);
         String user = prefs.texto("webdavUser", "");
         if (!user.isEmpty())
             c.setRequestProperty("Authorization", "Basic " + Base64.encodeToString(
-                    (user + ":" + prefs.texto("webdavPass", "")).getBytes(StandardCharsets.UTF_8),
+                    (user + ":" + SecretStore.webdavPass(prefs)).getBytes(StandardCharsets.UTF_8),
                     Base64.NO_WRAP));
         File zip = makeBackupZip(ctx);
         c.setRequestMethod("PUT");
