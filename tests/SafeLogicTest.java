@@ -23,6 +23,7 @@ public final class SafeLogicTest {
         testBackupPolicy();
         testSavBackup();
         testRomPresentation();
+        testLibraryPolish();
         System.out.println("SafeLogicTest OK: " + checks + " comprobaciones");
     }
 
@@ -242,6 +243,36 @@ public final class SafeLogicTest {
                 "presentación quita extensión");
         check("1 min jugados".equals(RomPresentation.formatPlayTime(60)),
                 "presentación formatea tiempo");
+    }
+
+    private static void testLibraryPolish() {
+        check(!SafeLogic.hasActiveLibraryFilters("", 0, "", "", ""),
+                "biblioteca Todos sin filtros");
+        check(!SafeLogic.hasActiveLibraryFilters("  ", 0, null, null, null),
+                "filtros vacíos no cuentan");
+        check(SafeLogic.hasActiveLibraryFilters("zelda", 0, "", "", ""),
+                "búsqueda cuenta como filtro");
+        check(SafeLogic.hasActiveLibraryFilters("", 1, "", "", ""),
+                "Favoritos cuenta como filtro");
+        check(SafeLogic.hasActiveLibraryFilters("", 0, "GBC", "", ""),
+                "sistema cuenta como filtro");
+        check(SafeLogic.hasActiveLibraryFilters("", 0, "", "Pokémon", ""),
+                "colección cuenta como filtro");
+        check(SafeLogic.hasActiveLibraryFilters("", 0, "", "", "rpg"),
+                "etiqueta cuenta como filtro");
+        check(SafeLogic.randomIndex(0, 123L) == -1, "azar sin juegos");
+        check(SafeLogic.randomIndex(-3, 123L) == -1, "azar tamaño inválido");
+        check(SafeLogic.randomIndex(196, 0L) == 0, "azar primer juego");
+        check(SafeLogic.randomIndex(196, 195L) == 195, "azar último juego");
+        check(SafeLogic.randomIndex(196, 196L) == 0, "azar envuelve");
+        check(SafeLogic.randomIndex(196, -1L) == 195, "azar entropía negativa");
+        check("0 B".equals(SafeLogic.formatBytes(0)), "bytes cero");
+        check("1023 B".equals(SafeLogic.formatBytes(1023)), "bytes sin unidad");
+        check("1 KB".equals(SafeLogic.formatBytes(1024)), "kilobytes exactos");
+        check("1,5 MB".equals(SafeLogic.formatBytes(1536L * 1024L)), "megabytes con coma");
+        check("2 GB".equals(SafeLogic.formatBytes(2L * 1024L * 1024L * 1024L)),
+                "gigabytes exactos");
+        check("0 B".equals(SafeLogic.formatBytes(-99)), "bytes negativos acotados");
     }
 
     private static void deleteTree(File file) {

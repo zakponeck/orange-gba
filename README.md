@@ -23,6 +23,14 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.36 (pulido)
+
+- **🎲 Juego al azar · vista actual** en la barra lateral ☰ → JUGAR: elige solo entre los juegos visibles con la búsqueda, sistema, colección, etiqueta y vista actuales; si la vista está vacía explica cómo salir del filtro.
+- **✕ Limpiar búsqueda y filtros** visible en ☰ cuando hay filtros activos y también como botón principal si la vista queda vacía habiendo juegos: vuelve a «Todos» sin tocar orden, vista, favoritos, partidas ni estados.
+- El botón del buscador cambia al momento entre 🔎 y ✕ mientras escribes, sin reconstruir la pantalla ni perder foco/teclado; el subtítulo avisa cuando hay filtros activos.
+- **Estadísticas completas**: juegos por sistema GBA/GBC/GB/SGB, favoritos, nunca jugados, tamaño total de ROMs importadas, partidas .sav, estados manuales y automáticos, además de tiempo, partidas, racha y más jugados.
+- Pruebas JVM nuevas para filtros, azar acotado y tamaños legibles. Misma firma, instala encima conservando biblioteca, partidas y estados. Créditos zakponeck + vargvikernes05@gmail.com, núcleo mGBA MPL-2.0. Sin juegos ni BIOS. Compilado/publicado no es probado en teléfono.
+
 ## Novedades 1.35
 
 - Auditoría de código aplicada: `orange_bridge.c` incluye `stdio.h` (usaba `FILE` sin declararlo).

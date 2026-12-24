@@ -292,6 +292,38 @@ final class SafeLogic {
         return streak;
     }
 
+    // ---------- Biblioteca: filtros, azar y tamaños ----------
+    /** Hay algún filtro que oculte juegos de la vista «Todos». */
+    static boolean hasActiveLibraryFilters(String search, int biblioteca,
+                                           String system, String collection, String tag) {
+        return biblioteca != 0
+                || (search != null && !search.trim().isEmpty())
+                || (system != null && !system.trim().isEmpty())
+                || (collection != null && !collection.trim().isEmpty())
+                || (tag != null && !tag.trim().isEmpty());
+    }
+
+    /** Índice al azar acotado; -1 si la vista actual no tiene juegos. */
+    static int randomIndex(int size, long entropy) {
+        return size <= 0 ? -1 : (int) Math.floorMod(entropy, (long) size);
+    }
+
+    /** Tamaño legible en español, sin depender del idioma del teléfono. */
+    static String formatBytes(long bytes) {
+        long value = Math.max(0L, bytes);
+        if (value < 1024L) return value + " B";
+        String[] units = {"KB", "MB", "GB", "TB"};
+        double size = value;
+        int unit = -1;
+        while (size >= 1024.0 && unit < units.length - 1) {
+            size /= 1024.0;
+            unit++;
+        }
+        String number = String.format(Locale.ROOT, "%.1f", size).replace('.', ',');
+        if (number.endsWith(",0")) number = number.substring(0, number.length() - 2);
+        return number + " " + units[unit];
+    }
+
     static Set<Long> parseDays(String raw) {
         TreeSet<Long> out = new TreeSet<>();
         if (raw == null) return out;

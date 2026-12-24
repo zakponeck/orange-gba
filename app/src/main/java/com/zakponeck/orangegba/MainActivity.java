@@ -586,6 +586,8 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
         });
         addDrawerSection(box, "JUGAR");
+        addDrawerItem(box, "🎲 Juego al azar · vista actual", false,
+                v -> playRandomGame());
         addDrawerItem(box, "🔗 Multijugador", false,
                 v -> { closeDrawer(false); showMultiplayerMenu(); });
         addDrawerItem(box, "📶 WiFi · Crear partida", false,
@@ -758,6 +760,8 @@ public class MainActivity extends Activity {
 
     /** Búsqueda visible en pantalla, sin depender de un diálogo. */
     private View buildSearchRow() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -783,12 +787,34 @@ public class MainActivity extends Activity {
             buildUi();
         };
         input.setOnEditorActionListener((v, actionId, event) -> { apply.run(); return true; });
+        row.addView(input, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button go = chip(searchQuery.isEmpty() ? "🔎" : "✕");
+        go.setContentDescription(searchQuery.isEmpty() ? "Buscar" : "Limpiar búsqueda");
+        boolean otherFilters = SafeLogic.hasActiveLibraryFilters("", prefs.biblioteca(),
+                prefs.texto("sistemaSel", ""), prefs.texto("coleccionSel", ""),
+                prefs.texto("etiquetaSel", ""));
+        Button clearFilters = chip("✕ Limpiar búsqueda y filtros");
+        clearFilters.setContentDescription("Limpiar búsqueda y filtros");
+        clearFilters.setVisibility(hasActiveLibraryFilters() ? View.VISIBLE : View.GONE);
+        clearFilters.setOnClickListener(v -> clearLibraryFilters());
+        go.setOnClickListener(v -> {
+            if (!searchQuery.isEmpty() && input.getText().toString().trim().equals(searchQuery)) {
+                searchQuery = ""; buildUi();
+            } else apply.run();
+        });
         // En vivo (300 ms tras dejar de escribir): solo refiltra la lista,
         // sin reconstruir la pantalla, así no se pierde foco ni teclado.
+        // El botón cambia al momento entre buscar y limpiar, sin quedar viejo.
         input.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence t, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence t, int a, int b, int c) {}
             @Override public void afterTextChanged(android.text.Editable t) {
+                boolean hasText = !t.toString().trim().isEmpty();
+                go.setText(hasText ? "✕" : "🔎");
+                go.setContentDescription(hasText ? "Limpiar búsqueda" : "Buscar");
+                clearFilters.setVisibility(hasText || otherFilters
+                        ? View.VISIBLE : View.GONE);
                 if (searchPending != null) searchHandler.removeCallbacks(searchPending);
                 searchPending = () -> {
                     String q = input.getText().toString().trim();
@@ -797,20 +823,55 @@ public class MainActivity extends Activity {
                 searchHandler.postDelayed(searchPending, 300);
             }
         });
-        row.addView(input, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button go = chip(searchQuery.isEmpty() ? "🔎" : "✕");
-        go.setContentDescription(searchQuery.isEmpty() ? "Buscar" : "Limpiar búsqueda");
-        go.setOnClickListener(v -> {
-            if (!searchQuery.isEmpty() && input.getText().toString().trim().equals(searchQuery)) {
-                searchQuery = ""; buildUi();
-            } else apply.run();
-        });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = dp(8);
         row.addView(go, lp);
-        return row;
+        box.addView(row);
+        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clearLp.leftMargin = dp(12); clearLp.rightMargin = dp(12);
+        clearLp.bottomMargin = dp(8);
+        box.addView(clearFilters, clearLp);
+        return box;
+    }
+
+    /** Búsqueda, vista, sistema, colección o etiqueta están ocultando juegos. */
+    private boolean hasActiveLibraryFilters() {
+        return SafeLogic.hasActiveLibraryFilters(searchQuery, prefs.biblioteca(),
+                prefs.texto("sistemaSel", ""), prefs.texto("coleccionSel", ""),
+                prefs.texto("etiquetaSel", ""));
+    }
+
+    /** Vuelve a «Todos» sin tocar orden, vista, favoritos ni partidas. */
+    private void clearLibraryFilters() {
+        searchQuery = "";
+        prefs.set("biblioteca", 0);
+        prefs.set("sistemaSel", "");
+        prefs.set("coleccionSel", "");
+        prefs.set("etiquetaSel", "");
+        buildUi();
+        Toast.makeText(this, "Filtros limpios · " + totalRoms
+                + (totalRoms == 1 ? " juego" : " juegos"), Toast.LENGTH_SHORT).show();
+    }
+
+    /** Elige solo entre los juegos visibles con la búsqueda/filtros actuales. */
+    private void playRandomGame() {
+        List<File> visible = new ArrayList<>();
+        for (File rom : roms) if (rom != null && rom.isFile()) visible.add(rom);
+        if (visible.isEmpty()) {
+            Toast.makeText(this, totalRoms == 0
+                    ? "Primero agrega ROMs a la biblioteca"
+                    : "Sin juegos en esta vista: limpia búsqueda y filtros en ☰",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        int index = SafeLogic.randomIndex(visible.size(), System.nanoTime());
+        File chosen = visible.get(index);
+        closeDrawer(false);
+        Toast.makeText(this, "🎲 " + RomPresentation.displayName(chosen),
+                Toast.LENGTH_SHORT).show();
+        play(chosen);
     }
 
     private String normalizeSearch(String text) {
@@ -899,7 +960,11 @@ public class MainActivity extends Activity {
         root.addView(empty);
         emptyAdd = chip("＋ Agregar ROMs");
         emptyAdd.setMinHeight(dp(48));
-        emptyAdd.setOnClickListener(v -> pickRoms());
+        emptyAdd.setOnClickListener(v -> {
+            if (totalRoms > 0 && roms.isEmpty() && hasActiveLibraryFilters())
+                clearLibraryFilters();
+            else pickRoms();
+        });
         LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         emptyLp.gravity = Gravity.CENTER_HORIZONTAL;
@@ -1048,7 +1113,7 @@ public class MainActivity extends Activity {
     /** Versión real instalada (nunca queda vieja en los créditos). */
     private String appVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (Exception e) { return "1.35"; }
+        catch (Exception e) { return "1.36"; }
     }
 
     @Override protected void onDestroy() {
@@ -1136,21 +1201,31 @@ public class MainActivity extends Activity {
                 String col = prefs.texto("coleccionSel", "");
                 empty.setText("Sin juegos en esta vista (" + totalRoms + " en la biblioteca).\n"
                         + (!searchQuery.isEmpty() ? "Ningún juego coincide con «" + searchQuery
-                                + "»: toca el botón 🔎 para quitar la búsqueda."
-                        : !col.isEmpty() ? "La colección «" + col + "» está vacía: cambia de colección en 🗂 Colecciones."
-                        : prefs.biblioteca() == 1 ? "Marca favoritos manteniendo presionado un juego."
-                        : prefs.biblioteca() == 2 ? "Aún no has jugado ninguno."
-                        : "Prueba con la vista «Todos» (★)."));
+                                + "»: toca «Limpiar búsqueda y filtros»."
+                        : !col.isEmpty() ? "La colección «" + col + "» está vacía: limpia los filtros o cambia de colección en ☰."
+                        : prefs.biblioteca() == 1 ? "Marca favoritos manteniendo presionado un juego, o limpia los filtros."
+                        : prefs.biblioteca() == 2 ? "Aún no has jugado ninguno, o limpia los filtros."
+                        : hasActiveLibraryFilters() ? "Toca «Limpiar búsqueda y filtros» para volver a Todos."
+                        : "Prueba con la vista «Todos» en ☰."));
             }
         }
         if (subtitle != null) subtitle.setText(totalRoms == 0
                 ? "Emulador GBA/GB/GBC · núcleo mGBA · menú en ☰"
                 : totalRoms + (totalRoms == 1 ? " juego" : " juegos")
                         + " · mostrando " + roms.size()
-                        + (searchQuery.isEmpty() ? " · menú en ☰"
-                                : " · 🔎 «" + searchQuery + "» (☰ para quitar)"));
-        if (emptyAdd != null) emptyAdd.setVisibility(roms.isEmpty() ? View.VISIBLE : View.GONE);
-        if (emptyScan != null) emptyScan.setVisibility(roms.isEmpty() ? View.VISIBLE : View.GONE);
+                        + (!searchQuery.isEmpty() ? " · 🔎 «" + searchQuery + "» (☰ para limpiar)"
+                                : hasActiveLibraryFilters() ? " · filtros activos (☰ para limpiar)"
+                                : " · menú en ☰"));
+        if (emptyAdd != null) {
+            boolean clearFilters = totalRoms > 0 && roms.isEmpty()
+                    && hasActiveLibraryFilters();
+            emptyAdd.setText(clearFilters ? "✕ Limpiar búsqueda y filtros" : "＋ Agregar ROMs");
+            emptyAdd.setContentDescription(clearFilters
+                    ? "Limpiar búsqueda y filtros" : "Agregar ROMs");
+            emptyAdd.setVisibility(roms.isEmpty() ? View.VISIBLE : View.GONE);
+        }
+        if (emptyScan != null)
+            emptyScan.setVisibility(totalRoms == 0 ? View.VISIBLE : View.GONE);
         updateScanUi();
         boolean isList = prefs.vista() == 1;
         if (grid != null) grid.setVisibility(isList || roms.isEmpty() ? View.GONE : View.VISIBLE);
@@ -1940,12 +2015,16 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Estadísticas: tiempo total, partidas, racha de días y más jugados. */
+    /** Estadísticas: biblioteca, sistemas, tiempo, racha y más jugados. */
     private void showStats() {
         File[] files = romDir.listFiles();
         java.util.List<File> games = new ArrayList<>();
         long totalSecs = 0;
+        long totalRomBytes = 0;
         int totalPlays = 0;
+        int favorites = 0, neverPlayed = 0, saves = 0, manualStates = 0, autoStates = 0;
+        int gba = 0, gbc = 0, gb = 0, sgb = 0;
+        File statesDir = new File(getFilesDir(), "states");
         if (files != null) for (File f : files) {
             String low = f.getName().toLowerCase(java.util.Locale.ROOT);
             if (!(low.endsWith(".gba") || low.endsWith(".gb") || low.endsWith(".gbc")
@@ -1953,6 +2032,18 @@ public class MainActivity extends Activity {
             games.add(f);
             totalSecs += prefs.segundos(f.getName());
             totalPlays += prefs.veces(f.getName());
+            totalRomBytes += Math.max(0L, f.length());
+            if (prefs.favorito(f.getName())) favorites++;
+            if (prefs.veces(f.getName()) <= 0 && prefs.segundos(f.getName()) <= 0
+                    && prefs.ultimo(f.getName()) <= 0) neverPlayed++;
+            if (hasSav(f)) saves++;
+            manualStates += stateCount(f);
+            if (new File(statesDir, f.getName() + ".autostate").isFile()) autoStates++;
+            String system = RomPresentation.systemLabel(f);
+            if ("GBA".equals(system)) gba++;
+            else if ("GBC".equals(system)) gbc++;
+            else if ("SGB".equals(system)) sgb++;
+            else gb++;
         }
         games.sort(Comparator.comparingLong((File f) -> prefs.segundos(f.getName()))
                 .reversed().thenComparing(File::getName));
@@ -1961,6 +2052,14 @@ public class MainActivity extends Activity {
                 SafeLogic.parseDays(prefs.texto("diasJugados", "")), today);
         StringBuilder msg = new StringBuilder();
         msg.append("🎮 Juegos en biblioteca: ").append(games.size());
+        msg.append("\n🕹 Sistemas: GBA ").append(gba).append(" · GBC ").append(gbc)
+                .append(" · GB ").append(gb).append(" · SGB ").append(sgb);
+        msg.append("\n★ Favoritos: ").append(favorites)
+                .append(" · nunca jugados: ").append(neverPlayed);
+        msg.append("\n💾 ROMs importadas: ").append(SafeLogic.formatBytes(totalRomBytes))
+                .append(" · partidas .sav: ").append(saves);
+        msg.append("\n📂 Estados manuales: ").append(manualStates)
+                .append(" · automáticos: ").append(autoStates);
         msg.append("\n⏱ Tiempo total jugado: ").append(RomPresentation.formatPlayTime(totalSecs));
         msg.append("\n▶ Partidas iniciadas: ").append(totalPlays);
         msg.append("\n🔥 Racha: ").append(streak)
