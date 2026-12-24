@@ -1063,7 +1063,7 @@ public class MainActivity extends Activity {
     /** Versión real instalada (nunca queda vieja en los créditos). */
     private String appVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (Exception e) { return "1.32"; }
+        catch (Exception e) { return "1.34"; }
     }
 
     @Override protected void onDestroy() {
@@ -3108,6 +3108,8 @@ public class MainActivity extends Activity {
         });
 
         addSection(box, "📱 Compatibilidad");
+        addSettingButton(box, "⬆ Buscar actualización Orange GBA",
+                v -> checkForUpdate());
         addSettingButton(box, "📱 Este equipo: arquitectura, Android, RAM y controles",
                 v -> showDeviceInfo());
 
@@ -3174,6 +3176,109 @@ public class MainActivity extends Activity {
                     });
                 })
                 .setNegativeButton("Cancelar", null).create()).show();
+    }
+
+    /** Actualización manual: consulta el último Release de GitHub solo
+     *  al tocar; abre la descarga oficial, no instala nada solo. */
+    private void checkForUpdate() {
+        Toast.makeText(this, "Buscando actualización de Orange GBA…",
+                Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String latest = "", apk = null, error = null;
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                        new java.net.URL("https://api.github.com/repos/"
+                                + "zakponeck/orange-gba/releases/latest")
+                                .openConnection();
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(15000);
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                c.setRequestProperty("User-Agent", "OrangeGBA/" + appVersion());
+                try {
+                    if (c.getResponseCode() != 200)
+                        throw new java.io.IOException("GitHub respondió "
+                                + c.getResponseCode());
+                    StringBuilder body = new StringBuilder();
+                    try (InputStream in = c.getInputStream()) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            if (body.length() + n > 1024 * 1024)
+                                throw new java.io.IOException(
+                                        "respuesta demasiado grande");
+                            body.append(new String(buf, 0, n, "UTF-8"));
+                        }
+                    }
+                    org.json.JSONObject root =
+                            new org.json.JSONObject(body.toString());
+                    latest = root.optString("tag_name", "")
+                            .replaceFirst("^v", "");
+                    org.json.JSONArray assets = root.optJSONArray("assets");
+                    if (assets != null)
+                        for (int i = 0; i < assets.length(); i++) {
+                            org.json.JSONObject a = assets.optJSONObject(i);
+                            if (a == null) continue;
+                            String name = a.optString("name", "");
+                            if (name.startsWith("Orange-GBA-v")
+                                    && name.endsWith(".apk"))
+                                apk = a.optString("browser_download_url", null);
+                        }
+                    if (latest.isEmpty())
+                        throw new java.io.IOException(
+                                "GitHub no devolvió versión");
+                } finally { c.disconnect(); }
+            } catch (Exception e) { error = e.getMessage(); }
+            final String fLatest = latest, fApk = apk, fError = error;
+            postUi(() -> {
+                if (fError != null) {
+                    Toast.makeText(this, "Actualización: " + fError,
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                String current = appVersion();
+                if (compareVersions(fLatest, current) <= 0) {
+                    Toast.makeText(this, "Ya tienes la última versión (v"
+                            + current + ") ✓", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                AlertDialog.Builder b = new AlertDialog.Builder(this)
+                        .setTitle("⬆ Orange GBA v" + fLatest)
+                        .setMessage("Tienes v" + current + ". La v" + fLatest
+                                + " se instala encima con la misma firma y "
+                                + "conserva biblioteca, partidas y estados.")
+                        .setNegativeButton("Ahora no", null);
+                if (fApk != null && fApk.startsWith("https://github.com/"))
+                    b.setPositiveButton("Descargar APK", (d, w) -> {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW,
+                                    Uri.parse(fApk)));
+                        } catch (Exception e) {
+                            Toast.makeText(this,
+                                    "No se pudo abrir la descarga",
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
+                else b.setPositiveButton("Entendido", null);
+                styleOrangeDialog(b.create()).show();
+            });
+        }, "update-check").start();
+    }
+
+    private static int compareVersions(String a, String b) {
+        String[] pa = a.split("\\."), pb = b.split("\\.");
+        for (int i = 0; i < Math.max(pa.length, pb.length); i++) {
+            int x = i < pa.length ? parseVersionPart(pa[i]) : 0;
+            int y = i < pb.length ? parseVersionPart(pb[i]) : 0;
+            if (x != y) return Integer.compare(x, y);
+        }
+        return 0;
+    }
+
+    private static int parseVersionPart(String s) {
+        int n = 0;
+        for (int i = 0; i < s.length() && Character.isDigit(s.charAt(i)); i++)
+            n = n * 10 + (s.charAt(i) - '0');
+        return n;
     }
 
     /** Ficha visible del equipo: qué arquitectura usa y qué se detectó. */

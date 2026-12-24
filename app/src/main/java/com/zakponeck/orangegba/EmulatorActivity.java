@@ -106,6 +106,17 @@ public class EmulatorActivity extends Activity {
     private final java.io.ByteArrayOutputStream recordGamePcm = new java.io.ByteArrayOutputStream();
     private final java.io.ByteArrayOutputStream recordMicPcm = new java.io.ByteArrayOutputStream();
     private volatile boolean micRecording = false;
+    private android.hardware.input.InputManager inputManager;
+    private final android.hardware.input.InputManager.InputDeviceListener padListener =
+            new android.hardware.input.InputManager.InputDeviceListener() {
+                public void onInputDeviceAdded(int id) {}
+                public void onInputDeviceChanged(int id) {}
+                public void onInputDeviceRemoved(int id) {
+                    // Mando desconectado con botón apretado: soltar todo.
+                    if (controls != null) controls.releaseAll();
+                    for (int i = 0; i < 16; i++) Native.setButton(i, false);
+                }
+            };
     private Presentation tvPresentation;
     private ImageView tvScreen;
     private long lastTvMs = 0;
@@ -391,6 +402,10 @@ public class EmulatorActivity extends Activity {
         }
         if (prefs.sonido()) startAudio();
         running = true;
+        inputManager = (android.hardware.input.InputManager)
+                getSystemService(INPUT_SERVICE);
+        if (inputManager != null)
+            inputManager.registerInputDeviceListener(padListener, null);
         emuThread = new Thread(this::emuLoop, "orange-emu");
         emuThread.start();
     }
@@ -1135,10 +1150,12 @@ public class EmulatorActivity extends Activity {
 
     private void editCheats(boolean wasPaused) {
         EditText input = new EditText(this);
-        input.setHint("Nombre :: código por línea (GameShark/Action Replay/CodeBreaker)");
+        input.setHint("Nombre :: código por línea · !off al inicio = desactivado");
         input.setMinLines(5);
         input.setPadding(dp(20), dp(12), dp(20), dp(12));
-        input.setText(prefs.texto(cheatKey(), "").replace("!off ", ""));
+        // Sin quitar "!off ": antes editar reactivaba todos los trucos
+        // desactivados al guardar.
+        input.setText(prefs.texto(cheatKey(), ""));
         new AlertDialog.Builder(this).setTitle("Editar trucos").setView(input)
                 .setPositiveButton("Guardar", (d, w) -> {
                     prefs.set(cheatKey(), input.getText().toString());
@@ -2123,7 +2140,7 @@ public class EmulatorActivity extends Activity {
         lifecyclePaused = false;
         startSensors();
         if (sessionStartMs <= 0) sessionStartMs = System.currentTimeMillis();
-        if (audio != null && !paused) try { audio.play(); } catch (Exception ignored) {}
+        if (audio != null && !paused) try { audio.pause(); audio.flush(); audio.play(); } catch (Exception ignored) {}
         hideSystemUi();
     }
 
@@ -2134,7 +2151,7 @@ public class EmulatorActivity extends Activity {
         lifecyclePaused = true;
         stopSensors();
         if (controls != null) controls.releaseAll();
-        if (audio != null) try { audio.pause(); } catch (Exception ignored) {}
+        if (audio != null) try { audio.pause(); audio.flush(); } catch (Exception ignored) {}
         accumulateSession();
         saveAutoState();
         persistSave();
@@ -2148,18 +2165,28 @@ public class EmulatorActivity extends Activity {
         }
         accumulateSession();
         running = false;
+        if (inputManager != null) try {
+            inputManager.unregisterInputDeviceListener(padListener);
+        } catch (Exception ignored) {}
         // Detener el audio primero desbloquea una escritura pendiente del hilo.
         if (audio != null) {
             try { audio.stop(); audio.release(); } catch (Exception ignored) {}
             audio = null;
         }
         if (emuThread != null) {
+            emuThread.interrupt();
             try { emuThread.join(2000); } catch (InterruptedException ignored) {}
         }
         saveAutoState();
         persistSave();
         coreReady = false;
-        try { Native.unload(); } catch (Throwable ignored) {}
+        // Descargar solo si el hilo murió y bajo el candado del núcleo:
+        // si sigue dentro de runFrame, unload cerraría la app.
+        if (emuThread == null || !emuThread.isAlive()) {
+            synchronized (coreLock) {
+                try { Native.unload(); } catch (Throwable ignored) {}
+            }
+        }
         super.onDestroy();
     }
 

@@ -23,6 +23,14 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.34
+
+- Buscar actualización en Ajustes → Compatibilidad (GitHub Releases, solo al tocar, abre la descarga oficial).
+- Editar trucos ya no reactiva los desactivados (`!off` se conserva).
+- Audio viejo ya no suena al volver de segundo plano (pause+flush).
+- Mando Bluetooth/USB desconectado con botón apretado ya no deja botones pegados; cierre seguro del núcleo.
+- Créditos zakponeck + vargvikernes05@gmail.com. Sin juegos ni BIOS.
+
 ## Novedades 1.33
 
 - **🔊 Audio y compatibilidad** en Ajustes: filtro de audio suave tipo consola real, optimización de bucles inactivos (equilibrada, más velocidad o máxima compatibilidad), bordes de Super Game Boy y permitir/bloquear direcciones opuestas a la vez.
