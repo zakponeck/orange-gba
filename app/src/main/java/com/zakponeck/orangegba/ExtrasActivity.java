@@ -118,14 +118,13 @@ public class ExtrasActivity extends Activity {
             if(!sav.exists())return "⚡ No hay .sav todavía.";
             byte[] d=readAll(new FileInputStream(sav));
             if(d.length<131072)return "⚡ .sav de "+d.length+" bytes: no parece Pokémon Gen 3 de 128 KB.";
-            byte[] original=d.clone(); // respaldo previo a reparar checksums
             SafeLogic.PokemonResult result=SafeLogic.pokemonChecksum(d,repair);
             int valid=result.valid,total=result.total,repaired=result.repaired;
             if(total==0)return "⚡ No se encontraron secciones Pokémon Gen 3 válidas (firma 0x08012025).";
             if(repair&&repaired>0){
                 File bakDir=new File(new File(getFilesDir(),"saves"),"respaldos-editor");bakDir.mkdirs();
                 File bak=new File(bakDir,romFile.getName()+".pokemon-"+System.currentTimeMillis()+".bak");
-                try(FileOutputStream o=new FileOutputStream(bak)){o.write(original);o.getFD().sync();}
+                byte[] orig=readAll(new FileInputStream(sav));try(FileOutputStream o=new FileOutputStream(bak)){o.write(orig);}
                 File tmp=new File(sav.getAbsolutePath()+".tmp");try(FileOutputStream o=new FileOutputStream(tmp)){o.write(d);o.getFD().sync();}
                 if(!tmp.renameTo(sav)){try(FileOutputStream o=new FileOutputStream(sav)){o.write(d);}tmp.delete();}
                 return "⚡ Checksum reparado en "+repaired+" sección(es). Válidas "+valid+"/"+total+". Respaldo: "+bak.getName();
@@ -207,14 +206,8 @@ public class ExtrasActivity extends Activity {
                 if(!sav.exists()){toast("No hay partida .sav todavía");return;}
                 int o=parseHex(off.getText().toString()); long value=parseHexLong(val.getText().toString()); int n=Integer.parseInt(size.getText().toString().trim());
                 if(n!=1&&n!=2&&n!=4)throw new Exception("bytes");
-                byte[] data=readAll(new FileInputStream(sav));
-                byte[] original=data.clone(); // respaldo ANTES de alterar (antes el .bak guardaba ya editado)
-                SafeLogic.writeSavValue(data,o,value,n);
                 File bakDir=new File(new File(getFilesDir(),"saves"),"respaldos-editor");bakDir.mkdirs();
-                File bak=new File(bakDir,romFile.getName()+"."+System.currentTimeMillis()+".bak");
-                try(FileOutputStream o2=new FileOutputStream(bak)){o2.write(original);o2.getFD().sync();}
-                File tmp=new File(sav.getAbsolutePath()+".tmp");try(FileOutputStream o2=new FileOutputStream(tmp)){o2.write(data);o2.getFD().sync();}
-                if(!tmp.renameTo(sav)){try(FileOutputStream o2=new FileOutputStream(sav)){o2.write(data);}tmp.delete();}
+                File bak=SafeFileOps.editSavWithBackup(sav,bakDir,o,value,n,System.currentTimeMillis());
                 toast("Guardado. Respaldo: "+bak.getName());
             }catch(Exception e){toast("No se escribió: revisa desplazamiento, valor y tamaño");}
         });
@@ -252,10 +245,10 @@ public class ExtrasActivity extends Activity {
 
     private void syncSection(){
         title("☁ Sincronizar partidas/estados",19);
-        text("Respaldo ZIP con partidas, estados, carátulas, notas y scripts Lua. Con usuario/contraseña solo https (http únicamente en tu red local) y la contraseña queda cifrada en el teléfono.  WebDAV directo; Drive/SMB por carpeta elegida del sistema (la app de Drive o tu explorador pone la carpeta). Sender/compartir usa el selector de Android.");
+        text("Respaldo ZIP con partidas, estados y carátulas. WebDAV directo; Drive/SMB por carpeta elegida del sistema (la app de Drive o tu explorador pone la carpeta). Sender/compartir usa el selector de Android.");
         EditText url=input("URL WebDAV del archivo (https://…/orange-gba-respaldo.zip)",prefs.texto("webdavUrl",""),false);
         EditText user=input("Usuario WebDAV",prefs.texto("webdavUser",""),false);
-        EditText pass=input("Contraseña WebDAV (cifrada en este teléfono)",SecretStore.webdavPass(prefs),false);pass.setInputType(0x81);
+        EditText pass=input("Contraseña WebDAV (queda en este teléfono)",prefs.texto("webdavPass",""),false);pass.setInputType(0x81);
         button("☁ Subir respaldo a WebDAV",v->{saveWebdav(url,user,pass);syncWebdav(true);});
         button("☁ Bajar respaldo de WebDAV",v->{saveWebdav(url,user,pass);new AlertDialog.Builder(this).setTitle("Bajar respaldo").setMessage("Reemplazará partidas/estados/carátulas actuales con los del servidor.").setPositiveButton("Bajar", (d,w)->syncWebdav(false)).setNegativeButton("Cancelar",null).show();});
         button("📁 Sincronizar con carpeta (Drive/SMB/SD)",v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);startActivityForResult(i,REQ_SYNC_FOLDER);});
@@ -288,7 +281,7 @@ public class ExtrasActivity extends Activity {
         Arrays.sort(f,(a,b)->Long.compare(b.lastModified(),a.lastModified()));String[] names=new String[f.length];for(int i=0;i<f.length;i++)names[i]=f[i].getName();
         new AlertDialog.Builder(this).setTitle("Restaurar versión local").setItems(names,(d,w)->new Thread(()->{try{saveLocalVersionOrThrow();restoreBackupZip(f[w]);runOnUiThread(()->status.setText("✅ Versión restaurada: "+names[w]));}catch(Exception e){runOnUiThread(()->status.setText("❌ Restaurar: "+e.getMessage()));}}).start()).show();
     }
-    private void saveWebdav(EditText u,EditText user,EditText p){prefs.set("webdavUrl",u.getText().toString().trim());prefs.set("webdavUser",user.getText().toString().trim());SecretStore.putWebdavPass(prefs,p.getText().toString());}
+    private void saveWebdav(EditText u,EditText user,EditText p){prefs.set("webdavUrl",u.getText().toString().trim());prefs.set("webdavUser",user.getText().toString().trim());prefs.set("webdavPass",p.getText().toString());}
     private void connectCloud(String provider,EditText idInput){
         String clientId=idInput.getText().toString().trim();
         if(clientId.isEmpty()){toast("Pega primero el Client ID de tu app registrada");return;}
@@ -308,15 +301,7 @@ public class ExtrasActivity extends Activity {
             runOnUiThread(()->status.setText(upload?"✅ Respaldo subido a "+name:"✅ Respaldo bajado de "+name+" y restaurado"));
         }catch(Exception e){runOnUiThread(()->status.setText("❌ "+name+": "+e.getMessage()));}}).start();
     }
-    private File makeBackupZip()throws Exception{
-        // Una sola ruta de respaldo (CloudSync): saves/states/covers/notes/lua.
-        // Antes esta copia omitía los scripts Lua y la nube directa no.
-        return CloudSync.makeBackupZip(this);
-    }
-    private void addDir(ZipOutputStream z,File dir,String prefix)throws Exception{
-        if(!dir.exists())return;File[] fs=dir.listFiles();if(fs==null)return;
-        for(File f:fs){if(f.isDirectory()){addDir(z,f,prefix+"/"+f.getName());continue;}if(f.getName().endsWith(".tmp")||f.getName().endsWith(".bak")||f.getName().endsWith(".restore-tmp")||f.getName().endsWith(".restore-bak"))continue;z.putNextEntry(new ZipEntry(prefix+"/"+f.getName()));try(InputStream in=new FileInputStream(f)){copy(in,z);}z.closeEntry();}
-    }
+    private File makeBackupZip()throws Exception{return CloudSync.makeBackupZip(this);}
     private void restoreBackupZip(File zip)throws Exception{
         // Restauración en dos fases: primero se prepara TODO en temporales y se
         // valida (tope por archivo y total, rutas canónicas); si algo falla o
@@ -379,11 +364,11 @@ public class ExtrasActivity extends Activity {
     }
     private void syncWebdav(boolean upload){
         String url=prefs.texto("webdavUrl","");if(url.isEmpty()){toast("Pon la URL WebDAV");return;}
+        try{CloudSync.requireHttps(url);}catch(Exception e){toast(e.getMessage());return;}
         status.setText(upload?"Subiendo respaldo…":"Bajando respaldo…");
         new Thread(()->{try{
-            String user=prefs.texto("webdavUser","");UrlSafety.requireSafeForCredentials(url,!user.isEmpty());
             HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();c.setConnectTimeout(20000);c.setReadTimeout(60000);
-            if(!user.isEmpty())c.setRequestProperty("Authorization","Basic "+Base64.encodeToString((user+":"+SecretStore.webdavPass(prefs)).getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP));
+            String user=prefs.texto("webdavUser","");if(!user.isEmpty())c.setRequestProperty("Authorization","Basic "+Base64.encodeToString((user+":"+prefs.texto("webdavPass","")).getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP));
             if(upload){File zip=makeBackupZip();c.setRequestMethod("PUT");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/zip");try(OutputStream o=c.getOutputStream();InputStream in=new FileInputStream(zip)){copy(in,o);}}
             int code=c.getResponseCode();if(code<200||code>=300)throw new Exception("HTTP "+code);
             if(!upload){File tmp=new File(getCacheDir(),"webdav-bajada.zip");try(InputStream in=c.getInputStream();FileOutputStream o=new FileOutputStream(tmp)){copy(in,o);}saveLocalVersionOrThrow();restoreBackupZip(tmp);}

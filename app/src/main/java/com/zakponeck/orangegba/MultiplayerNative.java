@@ -23,6 +23,8 @@ public class MultiplayerNative {
 
     // Netplay WiFi determinista: entradas indexadas por cuadro.
     public static native void setNetplay(boolean enabled);
+    /** Aborta una espera de entrada y despierta el lockstep antes de descargar. */
+    public static native void abortNetplay();
     public static native void setAudioPlayer(int player);
     public static native void pushInput(int player, int frame, int mask);
     public static native int netFrame(int player);

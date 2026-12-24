@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
+#include <limits.h>
 
 #include <mgba/core/core.h>
 #include <mgba/core/lockstep.h>
@@ -94,6 +96,7 @@ static uint32_t lastCopiedFrame[MP_PLAYERS] = {0, 0, 0, 0};
 // indexados por cuadro. Cada hilo espera a tener la entrada de todos
 // los jugadores para el siguiente cuadro antes de aplicarla.
 #define NET_RING 8192
+#define NET_WAIT_SECONDS 5
 static volatile bool netplay = false;
 static volatile bool netAbort = false;
 static int netInputs[MP_PLAYERS][NET_RING];
@@ -170,16 +173,24 @@ static void mpFrameCallback(struct mCoreThread* thread) {
         uint32_t next = ++netFrame[p->index];
         int total = mpCount > 0 ? mpCount : 2;
         pthread_mutex_lock(&netLock);
+        struct timespec waitUntil;
+        clock_gettime(CLOCK_REALTIME, &waitUntil);
+        waitUntil.tv_sec += NET_WAIT_SECONDS;
         while (mpRunning && !netAbort) {
             bool ready = true;
             for (int i = 0; i < total; i++)
                 if (!netHave[i][next % NET_RING]) { ready = false; break; }
             if (ready) break;
-            struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_nsec += 50000000L;
-            if (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
-            pthread_cond_timedwait(&netCond, &netLock, &ts);
+            int waitRet = pthread_cond_timedwait(&netCond, &netLock, &waitUntil);
+            if (waitRet == ETIMEDOUT) {
+                netAbort = true;
+                pthread_cond_broadcast(&netCond);
+                break;
+            }
+        }
+        if (!mpRunning || netAbort) {
+            pthread_mutex_unlock(&netLock);
+            return;
         }
         int mask = netInputs[p->index][next % NET_RING];
         netConsumed[p->index] = next;
@@ -582,12 +593,25 @@ void orange_mp_set_netplay(bool enabled) {
     pthread_mutex_unlock(&netLock);
 }
 
+void orange_mp_abort_netplay(void) {
+    pthread_mutex_lock(&netLock);
+    netAbort = true;
+    pthread_cond_broadcast(&netCond);
+    pthread_mutex_unlock(&netLock);
+}
+
 void orange_mp_set_audio_player(int player) {
     if (player >= 0 && player < MP_PLAYERS) audioPlayer = player;
 }
 
 void orange_mp_push_input(int player, uint32_t frame, int mask) {
     if (player < 0 || player >= MP_PLAYERS) return;
+    // Java transport usa frames no negativos; además evita que un frame
+    // desfasado o gigantesco sobrescriba una posición válida del anillo.
+    if (frame > (uint32_t) INT_MAX) return;
+    uint32_t cursor = netFrame[player];
+    if ((frame > cursor && frame - cursor >= NET_RING)
+            || (cursor > frame && cursor - frame >= NET_RING)) return;
     pthread_mutex_lock(&netLock);
     netInputs[player][frame % NET_RING] = mask;
     netHave[player][frame % NET_RING] = true;
@@ -602,6 +626,7 @@ uint32_t orange_mp_net_frame(int player) {
 
 uint32_t orange_mp_frame_hash(int player, uint32_t frame) {
     if (player < 0 || player >= MP_PLAYERS) return 0;
+    if (frame > (uint32_t) INT_MAX) return 0;
     return netHash[player][frame % 1024];
 }
 
@@ -673,6 +698,11 @@ Java_com_zakponeck_orangegba_MultiplayerNative_connected(JNIEnv* env, jclass cla
 JNIEXPORT void JNICALL
 Java_com_zakponeck_orangegba_MultiplayerNative_setNetplay(JNIEnv* env, jclass clazz, jboolean enabled) {
     (void) env; (void) clazz; orange_mp_set_netplay(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_zakponeck_orangegba_MultiplayerNative_abortNetplay(JNIEnv* env, jclass clazz) {
+    (void) env; (void) clazz; orange_mp_abort_netplay();
 }
 
 JNIEXPORT void JNICALL

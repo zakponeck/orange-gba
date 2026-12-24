@@ -683,9 +683,9 @@ public class NetLinkActivity extends Activity {
                 if (!disconnectWarned[p] && now - lastPacketAt[p] > 8000) {
                     disconnectWarned[p] = true;
                     final int who = p;
-                    runOnUiThread(() -> Toast.makeText(this,
-                            "⚠ Sin respuesta del Jugador " + (who + 1)
-                                    + " (¿sigue conectado?)", Toast.LENGTH_LONG).show());
+                    abortDisconnectedSession("Se perdió el Jugador " + (who + 1)
+                            + "; la partida se detuvo");
+                    break;
                 }
             }
             try { Thread.sleep(8); } catch (InterruptedException ignored) {}
@@ -748,7 +748,7 @@ public class NetLinkActivity extends Activity {
             int sender = bb.get();
             int packetPlayers = bb.get();
             if (sender < 0 || sender >= players || sender == localPlayer
-                    || packetPlayers != players || (type != 1 && type != 2)) continue;
+                    || packetPlayers != players) continue;
             if (host) {
                 // Aprender/actualizar la dirección UDP del invitado (NAT).
                 guestAddr[sender] = packet.getAddress();
@@ -760,10 +760,10 @@ public class NetLinkActivity extends Activity {
                     || packet.getPort() != UDP_PORT) {
                 continue;
             }
-            lastPacketAt[sender] = System.currentTimeMillis();
-            disconnectWarned[sender] = false;
             if (type == 2) {
-                if (bb.remaining() < 1) continue;
+                if (bb.remaining() != 1) continue;
+                lastPacketAt[sender] = System.currentTimeMillis();
+                disconnectWarned[sender] = false;
                 int code = bb.get();
                 if (code == 1) setPausedBoth(true, "⏸ El Jugador " + (sender + 1) + " pausó");
                 else if (code == 2) setPausedBoth(false, "▶ El Jugador " + (sender + 1) + " continuó");
@@ -780,7 +780,11 @@ public class NetLinkActivity extends Activity {
             if (acks[localPlayer] > ackForMe[sender]) ackForMe[sender] = acks[localPlayer];
             int start = bb.getInt();
             int count = bb.get() & 0xFF;
-            if (!SafeLogic.validInputPacket(start, count, bb.remaining(), contiguous[sender], RING)) continue;
+            if (!SafeLogic.validFramePayloadLength(bb.remaining(), 4 + players * 4, count)
+                    || !SafeLogic.validFrameWindow(start, count, contiguous[sender],
+                    nextSample, RING, 64)) continue;
+            lastPacketAt[sender] = System.currentTimeMillis();
+            disconnectWarned[sender] = false;
             for (int i = 0; i < count; i++) {
                 int mask = bb.getShort() & 0xFFFF;
                 int frame = start + i;
@@ -819,6 +823,22 @@ public class NetLinkActivity extends Activity {
         if (running) nativeExec.execute(() -> MultiplayerNative.setPaused(p));
         if (msg != null) runOnUiThread(() ->
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+    }
+
+    private void abortDisconnectedSession(String msg) {
+        if (!running) return;
+        running = false;
+        paused = true;
+        if (udp != null) udp.close();
+        nativeExec.execute(() -> {
+            MultiplayerNative.abortNetplay();
+            MultiplayerNative.unload();
+            MultiplayerNative.setNetplay(false);
+        });
+        runOnUiThread(() -> {
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            if (!isFinishing() && !isDestroyed()) finish();
+        });
     }
 
     private void showMenu() {

@@ -9,12 +9,37 @@ WORK="${WORK:-$ROOT/.build}"
 mkdir -p "$WORK"
 export PATH="$JAVA_HOME/bin:$PATH"
 
+# Comprobación ligera del bridge nativo: no requiere NDK ni SDK Android.
+# Detecta, entre otras regresiones, usos de stdio sin su declaración visible.
+if [ "${SKIP_NATIVE_SYNTAX_CHECK:-0}" != 1 ]; then
+  NATIVE_CC="${NATIVE_CC:-$(command -v clang || command -v cc || true)}"
+  JNI_INCLUDE="${JAVA_HOME:-}/include"
+  if [ ! -f "$JNI_INCLUDE/jni.h" ]; then
+    JNI_INCLUDE=""
+    for candidate in /usr/lib/jvm/*/include; do
+      if [ -f "$candidate/jni.h" ]; then JNI_INCLUDE="$candidate"; break; fi
+    done
+  fi
+  if [ -n "$NATIVE_CC" ] && [ -f "$JNI_INCLUDE/jni.h" ]; then
+    JNI_PLATFORM_INCLUDE="$JNI_INCLUDE/linux"
+    if [ ! -d "$JNI_PLATFORM_INCLUDE" ]; then JNI_PLATFORM_INCLUDE="$JNI_INCLUDE"; fi
+    "$NATIVE_CC" -std=c11 -fsyntax-only -Werror=implicit-function-declaration \
+      -I"$JNI_INCLUDE" -I"$JNI_PLATFORM_INCLUDE" app/src/main/cpp/orange_bridge.c
+    echo "Comprobación de sintaxis del bridge nativo: OK ($NATIVE_CC)"
+  else
+    echo "Aviso: se omite la comprobación de sintaxis del bridge (compiler/JNI no disponibles)" >&2
+  fi
+fi
+
 # Pruebas JVM de lógica que puede dañar partidas (parches/.sav/checksum).
 if [ -f tests/SafeLogicTest.java ]; then
   TEST_OUT="$(mktemp -d)"
   javac -encoding UTF-8 -d "$TEST_OUT" \
     app/src/main/java/com/zakponeck/orangegba/SafeLogic.java \
-    app/src/main/java/com/zakponeck/orangegba/UrlSafety.java tests/SafeLogicTest.java
+    app/src/main/java/com/zakponeck/orangegba/BackupPolicy.java \
+    app/src/main/java/com/zakponeck/orangegba/SafeFileOps.java \
+    app/src/main/java/com/zakponeck/orangegba/RomPresentation.java \
+    tests/SafeLogicTest.java
   java -cp "$TEST_OUT" com.zakponeck.orangegba.SafeLogicTest
   rm -rf "$TEST_OUT"
 fi

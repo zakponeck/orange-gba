@@ -21,7 +21,7 @@ public final class CloudSync {
     public static File makeBackupZip(Context ctx) throws Exception {
         File out = new File(ctx.getCacheDir(), "orange-gba-respaldo.zip");
         try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(out))) {
-            for (String dir : new String[]{"saves", "states", "covers", "notes", "lua"})
+            for (String dir : BackupPolicy.directories())
                 addDir(z, new File(ctx.getFilesDir(), dir), dir);
         }
         return out;
@@ -35,7 +35,8 @@ public final class CloudSync {
             if (f.isDirectory()) { addDir(z, f, prefix + "/" + f.getName()); continue; }
             String n = f.getName();
             if (n.endsWith(".tmp") || n.endsWith(".bak") || n.endsWith(".restore-tmp")
-                    || n.endsWith(".restore-bak")) continue; // temporales, nunca al respaldo
+                    || n.endsWith(".restore-bak") || n.endsWith(".replace-bak"))
+                continue; // temporales, nunca al respaldo
             z.putNextEntry(new ZipEntry(prefix + "/" + f.getName()));
             try (InputStream in = new FileInputStream(f)) { copy(in, z); }
             z.closeEntry();
@@ -69,15 +70,14 @@ public final class CloudSync {
     public static void upload(Context ctx, Prefs prefs) throws Exception {
         String url = prefs.texto("webdavUrl", "");
         if (url.isEmpty()) throw new Exception("Pon la URL WebDAV");
-        String user0 = prefs.texto("webdavUser", "");
-        UrlSafety.requireSafeForCredentials(url, !user0.isEmpty());
+        requireHttps(url);
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(20000);
         c.setReadTimeout(60000);
         String user = prefs.texto("webdavUser", "");
         if (!user.isEmpty())
             c.setRequestProperty("Authorization", "Basic " + Base64.encodeToString(
-                    (user + ":" + SecretStore.webdavPass(prefs)).getBytes(StandardCharsets.UTF_8),
+                    (user + ":" + prefs.texto("webdavPass", "")).getBytes(StandardCharsets.UTF_8),
                     Base64.NO_WRAP));
         File zip = makeBackupZip(ctx);
         c.setRequestMethod("PUT");
@@ -89,5 +89,10 @@ public final class CloudSync {
         int code = c.getResponseCode();
         if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
         prefs.set("cloudLast", String.valueOf(System.currentTimeMillis()));
+    }
+
+    /** WebDAV nunca debe enviar credenciales ni partidas por HTTP sin cifrar. */
+    public static void requireHttps(String value) throws Exception {
+        BackupPolicy.requireHttps(value);
     }
 }

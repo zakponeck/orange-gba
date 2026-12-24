@@ -27,10 +27,10 @@ Interfaz propia con personalización:
 
 - Auditoría de código aplicada: `orange_bridge.c` incluye `stdio.h` (usaba `FILE` sin declararlo).
 - Editor de partida .sav: el respaldo `.bak` ahora guarda la partida ANTES de editar (antes guardaba ya editada); igual en reparación Pokémon.
-- WebDAV endurecido: con usuario/contraseña solo `https://` (http únicamente en red local 192.168/10/172.16-31/localhost) y contraseña cifrada con AndroidKeyStore, con migración y borrado de la copia en texto plano.
+- WebDAV endurecido: solo `https://` y contraseña cifrada con AndroidKeyStore, con migración y borrado de la copia en texto plano.
 - Respaldos unificados: todas las rutas (WebDAV, Dropbox/OneDrive, compartir, versiones locales, exportar/importar) incluyen partidas, estados, carátulas, notas y scripts Lua, sin temporales.
 - Multijugador: paquetes de entradas validados (cuadro/conteo/bytes) antes de tocar el anillo; basura de red ya no cuenta como "sigue conectado".
-- Pruebas JVM ampliadas (URL segura y paquetes). Créditos zakponeck + vargvikernes05@gmail.com. Sin juegos ni BIOS.
+- Pruebas JVM ampliadas (respaldo, paquetes, política de respaldo) y mejoras de seguridad/multijugador de Claude integradas. Créditos zakponeck + vargvikernes05@gmail.com. Sin juegos ni BIOS.
 
 ## Novedades 1.34
 
