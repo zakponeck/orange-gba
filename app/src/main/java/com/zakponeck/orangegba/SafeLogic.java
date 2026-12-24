@@ -203,6 +203,30 @@ final class SafeLogic {
         for (int i = 0; i < bytes; i++) data[offset + i] = (byte) ((value >> (8 * i)) & 0xFF);
     }
 
+    /**
+     * Valida una ventana de frames antes de usar frame % ring.  Tanto el límite
+     * inferior como el superior evitan aceptar datos que ya no caben en el
+     * anillo o que están demasiado adelantados respecto del emisor local.
+     */
+    static boolean validFrameWindow(int start, int count, int contiguous,
+                                    int nextSample, int ring, int maxCount) {
+        if (start < 0 || count < 0 || count > maxCount || ring <= 0) return false;
+        if (count == 0) return true;
+        long end = (long) start + count - 1L;
+        if (end > Integer.MAX_VALUE) return false;
+        long lower = Math.max(0L, (long) contiguous - ring + 1L);
+        long upper = Math.min(Integer.MAX_VALUE,
+                (long) Math.max(0, nextSample) + ring - 1L);
+        return start >= lower && end <= upper;
+    }
+
+    /** Comprueba la longitud exacta de un paquete de frames de 16 bits. */
+    static boolean validFramePayloadLength(int remaining, int fixedBytes, int count) {
+        return remaining >= 0 && fixedBytes >= 0 && count >= 0
+                && count <= (Integer.MAX_VALUE - fixedBytes) / 2
+                && remaining == fixedBytes + count * 2;
+    }
+
     // ---------- Pokémon Gen 3 ----------
     static final class PokemonResult {
         final int valid, total, repaired;

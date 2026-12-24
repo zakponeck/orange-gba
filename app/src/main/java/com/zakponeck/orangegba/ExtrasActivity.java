@@ -206,13 +206,8 @@ public class ExtrasActivity extends Activity {
                 if(!sav.exists()){toast("No hay partida .sav todavía");return;}
                 int o=parseHex(off.getText().toString()); long value=parseHexLong(val.getText().toString()); int n=Integer.parseInt(size.getText().toString().trim());
                 if(n!=1&&n!=2&&n!=4)throw new Exception("bytes");
-                byte[] data=readAll(new FileInputStream(sav));
-                SafeLogic.writeSavValue(data,o,value,n);
                 File bakDir=new File(new File(getFilesDir(),"saves"),"respaldos-editor");bakDir.mkdirs();
-                File bak=new File(bakDir,romFile.getName()+"."+System.currentTimeMillis()+".bak");
-                try(FileOutputStream o2=new FileOutputStream(bak)){o2.write(data);}
-                File tmp=new File(sav.getAbsolutePath()+".tmp");try(FileOutputStream o2=new FileOutputStream(tmp)){o2.write(data);o2.getFD().sync();}
-                if(!tmp.renameTo(sav)){try(FileOutputStream o2=new FileOutputStream(sav)){o2.write(data);}tmp.delete();}
+                File bak=SafeFileOps.editSavWithBackup(sav,bakDir,o,value,n,System.currentTimeMillis());
                 toast("Guardado. Respaldo: "+bak.getName());
             }catch(Exception e){toast("No se escribió: revisa desplazamiento, valor y tamaño");}
         });
@@ -306,16 +301,7 @@ public class ExtrasActivity extends Activity {
             runOnUiThread(()->status.setText(upload?"✅ Respaldo subido a "+name:"✅ Respaldo bajado de "+name+" y restaurado"));
         }catch(Exception e){runOnUiThread(()->status.setText("❌ "+name+": "+e.getMessage()));}}).start();
     }
-    private File makeBackupZip()throws Exception{
-        File out=new File(getCacheDir(),"orange-gba-respaldo.zip");
-        try(ZipOutputStream z=new ZipOutputStream(new FileOutputStream(out))){
-            addDir(z,new File(getFilesDir(),"saves"),"saves");addDir(z,new File(getFilesDir(),"states"),"states");addDir(z,new File(getFilesDir(),"covers"),"covers");addDir(z,new File(getFilesDir(),"notes"),"notes");
-        } return out;
-    }
-    private void addDir(ZipOutputStream z,File dir,String prefix)throws Exception{
-        if(!dir.exists())return;File[] fs=dir.listFiles();if(fs==null)return;
-        for(File f:fs){if(f.isDirectory()){addDir(z,f,prefix+"/"+f.getName());continue;}if(f.getName().endsWith(".tmp")||f.getName().endsWith(".bak")||f.getName().endsWith(".restore-tmp")||f.getName().endsWith(".restore-bak"))continue;z.putNextEntry(new ZipEntry(prefix+"/"+f.getName()));try(InputStream in=new FileInputStream(f)){copy(in,z);}z.closeEntry();}
-    }
+    private File makeBackupZip()throws Exception{return CloudSync.makeBackupZip(this);}
     private void restoreBackupZip(File zip)throws Exception{
         // Restauración en dos fases: primero se prepara TODO en temporales y se
         // valida (tope por archivo y total, rutas canónicas); si algo falla o
@@ -378,6 +364,7 @@ public class ExtrasActivity extends Activity {
     }
     private void syncWebdav(boolean upload){
         String url=prefs.texto("webdavUrl","");if(url.isEmpty()){toast("Pon la URL WebDAV");return;}
+        try{CloudSync.requireHttps(url);}catch(Exception e){toast(e.getMessage());return;}
         status.setText(upload?"Subiendo respaldo…":"Bajando respaldo…");
         new Thread(()->{try{
             HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();c.setConnectTimeout(20000);c.setReadTimeout(60000);

@@ -3,7 +3,23 @@ package com.zakponeck.orangegba;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+
+import java.nio.ByteBuffer;
+import java.security.KeyStore;
+import java.security.SecureRandom;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
 public class Prefs {
+    private static final String WEBDAV_PASS = "webdavPass";
+    private static final String WEBDAV_PASS_ENCRYPTED = "webdavPassEncrypted";
+    private static final String KEY_ALIAS = "orange-gba-webdav";
     public static final String[] TEMAS = {"Naranja", "Oscuro", "AMOLED", "Azul", "Morado", "Verde"};
     public static final int[] TEMA_FONDO = {0xFF1A120B, 0xFF141414, 0xFF000000, 0xFF0B1626, 0xFF1B0F2A, 0xFF0B2016};
     public static final int[] TEMA_ACENTO = {0xFFFF7A00, 0xFFFF7A00, 0xFFFF7A00, 0xFF2196F3, 0xFF9C27B0, 0xFF00C853};
@@ -42,6 +58,7 @@ public class Prefs {
             if (sp.getInt("carcasaHorizontal", 0) == 5) e.putInt("carcasaHorizontal", 8);
             e.putBoolean("migracionCarcasa3d", true).apply();
         }
+        migrateWebdavPassword();
     }
     public int tema() { return clamp(sp.getInt("tema", 0), TEMAS.length); }
     public int estiloBoton() { return clamp(sp.getInt("estiloBoton", 0), ESTILOS_BOTON.length); }
@@ -130,10 +147,16 @@ public class Prefs {
         }
         e.apply();
     }
-    public String texto(String k, String def) { return sp.getString(k, def); }
+    public String texto(String k, String def) {
+        if (WEBDAV_PASS.equals(k)) return webdavPassword(def);
+        return sp.getString(k, def);
+    }
     public void set(String k, long v) { sp.edit().putLong(k, v).apply(); }
     public void set(String k, float v) { sp.edit().putFloat(k, v).apply(); }
-    public void set(String k, String v) { sp.edit().putString(k, v).apply(); }
+    public void set(String k, String v) {
+        if (WEBDAV_PASS.equals(k)) { setWebdavPassword(v); return; }
+        sp.edit().putString(k, v).apply();
+    }
     public void borrarPosiciones() {
         android.content.SharedPreferences.Editor e = sp.edit();
         for (String k : sp.getAll().keySet()) if (k.startsWith("posx:") || k.startsWith("posy:") || k.startsWith("bscale:")) e.remove(k);
@@ -142,4 +165,51 @@ public class Prefs {
     public void set(String k, int v) { sp.edit().putInt(k, v).apply(); }
     public void set(String k, boolean v) { sp.edit().putBoolean(k, v).apply(); }
     private static int clamp(int v, int n) { return Math.max(0, Math.min(n - 1, v)); }
+
+    private void migrateWebdavPassword() {
+        if (sp.contains(WEBDAV_PASS) && !sp.contains(WEBDAV_PASS_ENCRYPTED)) {
+            String old = sp.getString(WEBDAV_PASS, "");
+            if (setWebdavPassword(old)) sp.edit().remove(WEBDAV_PASS).apply();
+        }
+    }
+
+    private String webdavPassword(String def) {
+        String encoded = sp.getString(WEBDAV_PASS_ENCRYPTED, "");
+        if (encoded.isEmpty()) return def;
+        try {
+            byte[] all = Base64.decode(encoded, Base64.NO_WRAP);
+            ByteBuffer b = ByteBuffer.wrap(all);
+            byte[] iv = new byte[b.getInt()]; b.get(iv);
+            byte[] cipherText = new byte[b.remaining()]; b.get(cipherText);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, getKey(), new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(cipherText), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception ignored) { return def; }
+    }
+
+    private boolean setWebdavPassword(String value) {
+        try {
+            byte[] iv = new byte[12]; new SecureRandom().nextBytes(iv);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, getKey(), new GCMParameterSpec(128, iv));
+            byte[] encrypted = cipher.doFinal(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            ByteBuffer b = ByteBuffer.allocate(4 + iv.length + encrypted.length);
+            b.putInt(iv.length).put(iv).put(encrypted);
+            sp.edit().putString(WEBDAV_PASS_ENCRYPTED,
+                    Base64.encodeToString(b.array(), Base64.NO_WRAP)).apply();
+            return true;
+        } catch (Exception ignored) { return false; }
+    }
+
+    private SecretKey getKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
+        if (ks.containsAlias(KEY_ALIAS)) return ((KeyStore.SecretKeyEntry) ks.getEntry(KEY_ALIAS, null)).getSecretKey();
+        KeyGenerator gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        gen.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256).build());
+        return gen.generateKey();
+    }
 }

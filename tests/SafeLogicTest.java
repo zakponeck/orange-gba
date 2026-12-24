@@ -1,6 +1,8 @@
 package com.zakponeck.orangegba;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.zip.CRC32;
@@ -17,6 +19,10 @@ public final class SafeLogicTest {
         testPokemon();
         testTurboAndStreak();
         testEpochDay();
+        testFrameWindows();
+        testBackupPolicy();
+        testSavBackup();
+        testRomPresentation();
         System.out.println("SafeLogicTest OK: " + checks + " comprobaciones");
     }
 
@@ -173,5 +179,75 @@ public final class SafeLogicTest {
         check(SafeLogic.streakDays(new HashSet<>(Arrays.asList(8L, 9L)), 12) == 0,
                 "racha rota");
         check(SafeLogic.parseDays("10, x, 12").size() == 2, "parse días tolerante");
+    }
+
+    private static void testFrameWindows() {
+        check(SafeLogic.validFramePayloadLength(12 + 6, 12, 3), "payload 2p exacto");
+        check(!SafeLogic.validFramePayloadLength(12 + 4, 12, 3), "payload truncado");
+        check(!SafeLogic.validFramePayloadLength(12 + 8, 12, 3), "payload con bytes extra");
+        check(SafeLogic.validFrameWindow(10, 4, 9, 20, 32, 64), "ventana válida");
+        check(!SafeLogic.validFrameWindow(-1, 1, 0, 20, 32, 64), "frame negativo");
+        check(!SafeLogic.validFrameWindow(100, 1, 0, 20, 32, 64), "frame demasiado adelantado");
+        check(!SafeLogic.validFrameWindow(1, 1, 40, 50, 32, 64), "frame demasiado atrasado");
+        check(!SafeLogic.validFrameWindow(Integer.MAX_VALUE, 2, 0, 20, 32, 64), "desborde de frame");
+    }
+
+    private static void testBackupPolicy() throws Exception {
+        check(Arrays.asList(BackupPolicy.directories()).contains("lua"), "respaldo incluye Lua");
+        check(BackupPolicy.directories().length == 5, "respaldo usa un inventario único de cinco carpetas");
+        BackupPolicy.requireHttps("https://example.org/webdav/archive.zip");
+        expectFail(() -> BackupPolicy.requireHttps("http://example.org/archive.zip"),
+                "WebDAV rechaza HTTP");
+        expectFail(() -> BackupPolicy.requireHttps("https:///missing-host"),
+                "WebDAV exige host");
+        expectFail(() -> BackupPolicy.requireHttps("https://user:pass@example.org/dav"),
+                "WebDAV no acepta secretos en URL");
+    }
+
+    private static void testSavBackup() throws Exception {
+        File root = Files.createTempDirectory("orange-gba-save-test").toFile();
+        try {
+            File sav = new File(root, "game.sav");
+            byte[] original = {1, 2, 3, 4};
+            Files.write(sav.toPath(), original);
+            File backupDir = new File(root, "saves/respaldos-editor");
+            File backup = SafeFileOps.editSavWithBackup(sav, backupDir, 1, 9, 1, 123L);
+            byte[] updated = {1, 9, 3, 4};
+            check(Arrays.equals(Files.readAllBytes(backup.toPath()), original),
+                    "respaldo .sav conserva bytes originales");
+            check(Arrays.equals(Files.readAllBytes(sav.toPath()), updated),
+                    "reemplazo .sav contiene bytes nuevos");
+            expectFail(() -> SafeFileOps.editSavWithBackup(sav, backupDir, 3, 1, 2, 124L),
+                    "edición fuera de límites no se aplica");
+            check(Arrays.equals(Files.readAllBytes(sav.toPath()), updated),
+                    "edición inválida no modifica partida");
+            File backup2 = SafeFileOps.editSavWithBackup(sav, backupDir, 2, 0xAABB, 2, 123L);
+            check(!backup.equals(backup2), "nombres de respaldos no colisionan");
+            check(Arrays.equals(Files.readAllBytes(backup2.toPath()), updated),
+                    "segundo respaldo guarda la versión inmediatamente anterior");
+            byte[] second = {1, 9, (byte) 0xBB, (byte) 0xAA};
+            check(Arrays.equals(Files.readAllBytes(sav.toPath()), second),
+                    "edición de 2 bytes se escribe little-endian");
+            check(!new File(sav.getAbsolutePath() + ".replace-bak").exists(),
+                    "no queda reemplazo temporal tras éxito");
+        } finally {
+            deleteTree(root);
+        }
+    }
+
+    private static void testRomPresentation() {
+        check("GBA".equals(RomPresentation.systemLabel(new File("game.gba"))),
+                "presentación detecta GBA");
+        check("game".equals(RomPresentation.displayName(new File("game.gba"))),
+                "presentación quita extensión");
+        check("1 min jugados".equals(RomPresentation.formatPlayTime(60)),
+                "presentación formatea tiempo");
+    }
+
+    private static void deleteTree(File file) {
+        if (file == null || !file.exists()) return;
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) deleteTree(child);
+        file.delete();
     }
 }

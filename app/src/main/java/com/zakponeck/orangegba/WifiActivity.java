@@ -825,9 +825,9 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
             sendInputPacket();
             if (!disconnectWarned && System.currentTimeMillis() - lastPacketAt > 6000) {
                 disconnectWarned = true;
-                runOnUiThread(() -> Toast.makeText(this,
-                        bluetooth ? "⚠ Sin respuesta del otro teléfono por Bluetooth" : "⚠ Sin respuesta del otro teléfono (¿sigue en la misma WiFi?)",
-                        Toast.LENGTH_LONG).show());
+                abortDisconnectedSession(bluetooth
+                        ? "Se perdió el otro teléfono por Bluetooth; la partida se detuvo"
+                        : "Se perdió el otro teléfono; la partida se detuvo");
             }
             try { Thread.sleep(8); } catch (InterruptedException ignored) {}
         }
@@ -904,13 +904,13 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
                         || p.getPort() != peerUdpPort) continue;
                 packetLen = p.getLength();
             }
-            lastPacketAt = System.currentTimeMillis();
-            disconnectWarned = false;
             ByteBuffer bb = ByteBuffer.wrap(buf, 0, packetLen);
             if (bb.remaining() < 3 || bb.getShort() != (short) 0x4F47) continue;
             int type = bb.get();
             if (type == 2) {
-                if (bb.remaining() < 1) continue;
+                if (bb.remaining() != 1) continue;
+                lastPacketAt = System.currentTimeMillis();
+                disconnectWarned = false;
                 int code = bb.get();
                 if (code == 1) setPausedBoth(true, "⏸ El otro jugador pausó");
                 else if (code == 2) setPausedBoth(false, "▶ El otro jugador continuó");
@@ -926,7 +926,12 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
             if (ack > peerAck) peerAck = ack;
             int start = bb.getInt();
             int count = bb.get() & 0xFF;
-            for (int i = 0; i < count && bb.remaining() >= 2; i++) {
+            if (!SafeLogic.validFramePayloadLength(bb.remaining(), 12, count)
+                    || !SafeLogic.validFrameWindow(start, count, remoteContiguous,
+                    nextSample, RING, 64)) continue;
+            lastPacketAt = System.currentTimeMillis();
+            disconnectWarned = false;
+            for (int i = 0; i < count; i++) {
                 int mask = bb.getShort() & 0xFFFF;
                 int frame = start + i;
                 if (frame > remoteContiguous && !remoteHave[frame % RING]) {
@@ -957,6 +962,23 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
         if (running) nativeExec.execute(() -> MultiplayerNative.setPaused(p));
         if (msg != null) runOnUiThread(() ->
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+    }
+
+    private void abortDisconnectedSession(String msg) {
+        if (!running) return;
+        running = false;
+        paused = true;
+        if (udp != null) udp.close();
+        closeBluetooth();
+        nativeExec.execute(() -> {
+            MultiplayerNative.abortNetplay();
+            MultiplayerNative.unload();
+            MultiplayerNative.setNetplay(false);
+        });
+        runOnUiThread(() -> {
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            if (!isFinishing() && !isDestroyed()) finish();
+        });
     }
 
     private void showMenu() {

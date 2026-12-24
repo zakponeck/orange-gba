@@ -364,14 +364,6 @@ public class MainActivity extends Activity {
         if (scanProgress != null) scanProgress.setVisibility(active ? View.VISIBLE : View.GONE);
     }
 
-    private String systemLabel(File rom) {
-        String n = rom.getName().toLowerCase(java.util.Locale.ROOT);
-        if (n.endsWith(".gba")) return "GBA";
-        if (n.endsWith(".gbc")) return "GBC";
-        if (n.endsWith(".sgb")) return "SGB";
-        if (n.endsWith(".gb")) return "GB";
-        return "ROM";
-    }
 
     private int stateCount(File rom) {
         File states = new File(getFilesDir(), "states");
@@ -385,18 +377,11 @@ public class MainActivity extends Activity {
         return new File(new File(getFilesDir(), "saves"), rom.getName() + ".sav").exists();
     }
 
-    private String formatPlayTime(long secs) {
-        if (secs <= 0) return "sin jugar";
-        if (secs < 60) return secs + " s jugados";
-        long mins = secs / 60;
-        if (mins < 60) return mins + " min jugados";
-        return (mins / 60) + " h " + (mins % 60) + " min jugados";
-    }
 
     private String gameInfoLine(File rom) {
         String cached = gameInfoCache.get(rom.getName());
         if (cached != null) return cached;
-        String info = systemLabel(rom) + " · " + formatPlayTime(prefs.segundos(rom.getName()))
+        String info = RomPresentation.systemLabel(rom) + " · " + RomPresentation.formatPlayTime(prefs.segundos(rom.getName()))
                 + " · " + stateCount(rom) + "/10 estados"
                 + (hasSav(rom) ? " · partida .sav ✓" : "");
         gameInfoCache.put(rom.getName(), info);
@@ -459,7 +444,7 @@ public class MainActivity extends Activity {
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         TextView name = new TextView(this);
-        name.setText(displayName(recent));
+        name.setText(RomPresentation.displayName(recent));
         name.setTextColor(Color.WHITE); name.setTextSize(15);
         name.setTypeface(null, android.graphics.Typeface.BOLD);
         name.setMaxLines(1);
@@ -473,10 +458,10 @@ public class MainActivity extends Activity {
         card.addView(texts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Button menu = chip("⋮");
-        menu.setContentDescription("Opciones de " + displayName(recent));
+        menu.setContentDescription("Opciones de " + RomPresentation.displayName(recent));
         menu.setOnClickListener(v -> romMenu(recent));
         card.addView(menu);
-        card.setContentDescription("Continuar jugando " + displayName(recent));
+        card.setContentDescription("Continuar jugando " + RomPresentation.displayName(recent));
         card.setOnClickListener(v -> play(recent));
         card.setOnLongClickListener(v -> { romMenu(recent); return true; });
         return card;
@@ -564,7 +549,7 @@ public class MainActivity extends Activity {
         File recent = mostRecentRom();
         if (recent != null) {
             addDrawerSection(box, "SEGUIR JUGANDO");
-            addDrawerItem(box, "▶ " + displayName(recent), false,
+            addDrawerItem(box, "▶ " + RomPresentation.displayName(recent), false,
                     v -> { closeDrawer(false); play(recent); });
         }
         addDrawerSection(box, "BUSCAR");
@@ -838,7 +823,7 @@ public class MainActivity extends Activity {
     private String searchText(File f) {
         String cached = searchTextCache.get(f.getName());
         if (cached != null) return cached;
-        String text = normalizeSearch(displayName(f) + " " + systemLabel(f) + " "
+        String text = normalizeSearch(RomPresentation.displayName(f) + " " + RomPresentation.systemLabel(f) + " "
                 + prefs.etiquetas(f.getName()) + " " + prefs.coleccion(f.getName()));
         searchTextCache.put(f.getName(), text);
         return text;
@@ -1099,7 +1084,7 @@ public class MainActivity extends Activity {
             roms.removeIf(f -> !searchText(f).contains(q));
         }
         String sistemaSel = prefs.texto("sistemaSel", "");
-        if (!sistemaSel.isEmpty()) roms.removeIf(f -> !sistemaSel.equals(systemLabel(f)));
+        if (!sistemaSel.isEmpty()) roms.removeIf(f -> !sistemaSel.equals(RomPresentation.systemLabel(f)));
         if (prefs.biblioteca() == 1) roms.removeIf(f -> !prefs.favorito(f.getName()));
         String colSel = prefs.texto("coleccionSel", "");
         if (!colSel.isEmpty()) roms.removeIf(f -> !colSel.equals(prefs.coleccion(f.getName())));
@@ -1225,14 +1210,14 @@ public class MainActivity extends Activity {
      * si no hay red o no existe, devuelve null y se genera la local.
      */
     private Bitmap fetchOnlineCover(File rom) {
-        String system = systemLabel(rom);
+        String system = RomPresentation.systemLabel(rom);
         String repo = "GBA".equals(system) ? "Nintendo - Game Boy Advance"
                 : "GBC".equals(system) ? "Nintendo - Game Boy Color"
                 : "Nintendo - Game Boy";
         java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
-        names.add(displayName(rom));
-        names.add(displayName(rom).replaceAll("\\s*\\([^)]*\\)", "").trim());
-        names.add(displayName(rom).replaceAll("\\s*\\[[^]]*\\]", "").trim());
+        names.add(RomPresentation.displayName(rom));
+        names.add(RomPresentation.displayName(rom).replaceAll("\\s*\\([^)]*\\)", "").trim());
+        names.add(RomPresentation.displayName(rom).replaceAll("\\s*\\[[^]]*\\]", "").trim());
         for (String name : names) {
             if (name.isEmpty()) continue;
             try {
@@ -1392,11 +1377,6 @@ public class MainActivity extends Activity {
         b.show();
     }
 
-    private String displayName(File f) {
-        String n = f.getName();
-        int dot = n.lastIndexOf('.');
-        return dot > 0 ? n.substring(0, dot) : n;
-    }
 
     private File coverFile(File rom) { return new File(coverDir, rom.getName() + ".png"); }
 
@@ -1486,7 +1466,7 @@ public class MainActivity extends Activity {
         c.drawRect(0, 0, w, h * 0.16f, p);
         p.setColor(Color.WHITE); p.setTextAlign(Paint.Align.CENTER);
         p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        String name = displayName(rom).trim();
+        String name = RomPresentation.displayName(rom).trim();
         String initials = name.isEmpty() ? "?" : name.substring(0,
                 Math.min(name.length(), name.offsetByCodePoints(0,
                         Math.min(2, name.codePointCount(0, name.length())))))
@@ -1605,7 +1585,7 @@ public class MainActivity extends Activity {
                 if (highlighted) cellBg.setStroke(dp(2), acento());
                 holder.cell.setBackground(cellBg);
             }
-            String name = displayName(rom);
+            String name = RomPresentation.displayName(rom);
             boolean favorite = isFavorite(rom);
             holder.img.setContentDescription("Carátula de " + name);
             holder.label.setText((highlighted ? "🆕 " : favorite ? "★ " : "") + name);
@@ -1639,7 +1619,7 @@ public class MainActivity extends Activity {
             return;
         }
         String[] names = new String[files.length];
-        for (int i = 0; i < files.length; i++) names[i] = displayName(files[i]);
+        for (int i = 0; i < files.length; i++) names[i] = RomPresentation.displayName(files[i]);
         new AlertDialog.Builder(this)
                 .setTitle("🔗 Elige juego del Jugador " + (idx + 1) + " de " + players)
                 .setItems(names, (d, w) -> {
@@ -1671,7 +1651,7 @@ public class MainActivity extends Activity {
             return;
         }
         String[] names = new String[filtered.size()];
-        for (int i = 0; i < filtered.size(); i++) names[i] = displayName(filtered.get(i));
+        for (int i = 0; i < filtered.size(); i++) names[i] = RomPresentation.displayName(filtered.get(i));
         new AlertDialog.Builder(this)
                 .setTitle(mode == 1 ? "🖨 Elige juego GB/GBC" : "🃏 Elige juego GBA e-Reader")
                 .setItems(names, (d, w) -> {
@@ -1691,7 +1671,7 @@ public class MainActivity extends Activity {
             return;
         }
         String[] names = new String[files.length];
-        for (int i = 0; i < files.length; i++) names[i] = displayName(files[i]);
+        for (int i = 0; i < files.length; i++) names[i] = RomPresentation.displayName(files[i]);
         new AlertDialog.Builder(this)
                 .setTitle(host ? "📶 WiFi · elige tu juego (Jugador 1)"
                         : "📶 WiFi · elige tu juego (Jugador 2)")
@@ -1712,7 +1692,7 @@ public class MainActivity extends Activity {
             return;
         }
         String[] names = new String[files.length];
-        for (int i = 0; i < files.length; i++) names[i] = displayName(files[i]);
+        for (int i = 0; i < files.length; i++) names[i] = RomPresentation.displayName(files[i]);
         new AlertDialog.Builder(this)
                 .setTitle(host ? "🔵 Bluetooth · elige tu juego (Jugador 1)"
                         : "🔵 Bluetooth · elige tu juego (Jugador 2)")
@@ -1731,7 +1711,7 @@ public class MainActivity extends Activity {
         File[] files = romFilesSorted();
         if (files.length == 0) { Toast.makeText(this, "Primero agrega ROMs", Toast.LENGTH_LONG).show(); return; }
         String[] names = new String[files.length];
-        for (int i = 0; i < files.length; i++) names[i] = displayName(files[i]);
+        for (int i = 0; i < files.length; i++) names[i] = RomPresentation.displayName(files[i]);
         new AlertDialog.Builder(this).setTitle("🌐 Netplay sala · elige tu juego")
                 .setItems(names, (d, w) -> { Intent i = new Intent(this, ExtrasActivity.class); i.putExtra("rom", files[w].getAbsolutePath()); startActivity(i); })
                 .setNegativeButton("Cancelar", null).show();
@@ -1748,7 +1728,7 @@ public class MainActivity extends Activity {
             return;
         }
         String[] names = new String[gba.size()];
-        for (int i = 0; i < gba.size(); i++) names[i] = displayName(gba.get(i));
+        for (int i = 0; i < gba.size(); i++) names[i] = RomPresentation.displayName(gba.get(i));
         new AlertDialog.Builder(this)
                 .setTitle("🌐 Link " + players + " jugadores · elige tu juego GBA")
                 .setItems(names, (d, w) -> {
@@ -1835,7 +1815,7 @@ public class MainActivity extends Activity {
                 "📌 Acceso directo en pantalla de inicio", "🌐 Buscar carátula online",
                 "🗑 Eliminar ROM"};
         new AlertDialog.Builder(this)
-                .setTitle(displayName(rom))
+                .setTitle(RomPresentation.displayName(rom))
                 .setItems(opts, (d, w) -> {
                     switch (w) {
                         case 0: play(rom); break;
@@ -1861,7 +1841,7 @@ public class MainActivity extends Activity {
                             }
                             Intent out = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                             out.setType("application/octet-stream");
-                            out.putExtra(Intent.EXTRA_TITLE, displayName(rom) + ".sav");
+                            out.putExtra(Intent.EXTRA_TITLE, RomPresentation.displayName(rom) + ".sav");
                             startActivityForResult(out, REQ_SAV_OUT);
                             break;
                         }
@@ -1870,7 +1850,7 @@ public class MainActivity extends Activity {
                             new AlertDialog.Builder(this)
                                     .setTitle("Importar partida (.sav)")
                                     .setMessage("La partida elegida reemplazará la .sav actual de «"
-                                            + displayName(rom) + "». Se guarda una copia .bak de la anterior.")
+                                            + RomPresentation.displayName(rom) + "». Se guarda una copia .bak de la anterior.")
                                     .setPositiveButton("Elegir .sav", (dd, ww) -> {
                                         Intent in = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                                         in.setType("*/*");
@@ -1881,15 +1861,15 @@ public class MainActivity extends Activity {
                             break;
                         }
                         case 7:
-                            new AlertDialog.Builder(this).setTitle(displayName(rom))
+                            new AlertDialog.Builder(this).setTitle(RomPresentation.displayName(rom))
                                     .setMessage("Archivo: " + rom.getName() + "\nTamaño: " +
                                             String.format(java.util.Locale.ROOT, "%.2f MB", rom.length() / 1048576.0) +
                                             "\nVeces jugado: " + prefs.veces(rom.getName()) +
                                             "\nFavorito: " + (prefs.favorito(rom.getName()) ? "sí" : "no") +
                                             "\nColección: " + (prefs.coleccion(rom.getName()).isEmpty() ? "—" : prefs.coleccion(rom.getName())) +
                                             "\nEtiquetas: " + (prefs.etiquetas(rom.getName()).isEmpty() ? "—" : prefs.etiquetas(rom.getName())) +
-                                            "\nSistema: " + systemLabel(rom) +
-                                            "\nTiempo jugado: " + formatPlayTime(prefs.segundos(rom.getName())) +
+                                            "\nSistema: " + RomPresentation.systemLabel(rom) +
+                                            "\nTiempo jugado: " + RomPresentation.formatPlayTime(prefs.segundos(rom.getName())) +
                                             "\nEstados guardados: " + stateCount(rom) + "/10" +
                                             "\nPartida .sav: " + (hasSav(rom) ? "sí" : "no") +
                                             "\nÚltimo jugado: " + (prefs.ultimo(rom.getName()) == 0 ? "nunca"
@@ -1909,7 +1889,7 @@ public class MainActivity extends Activity {
                         case 12:
                             new AlertDialog.Builder(this)
                                     .setTitle("Eliminar ROM")
-                                    .setMessage("Se borra «" + displayName(rom) + "» de Orange GBA. Tu archivo original no se toca y tu partida/estados se conservan por si la vuelves a agregar.")
+                                    .setMessage("Se borra «" + RomPresentation.displayName(rom) + "» de Orange GBA. Tu archivo original no se toca y tu partida/estados se conservan por si la vuelves a agregar.")
                                     .setPositiveButton("Eliminar", (dd, ww) -> {
                                         rom.delete(); coverFile(rom).delete(); refresh();
                                     })
@@ -1945,8 +1925,8 @@ public class MainActivity extends Activity {
                     this, R.drawable.ic_launcher);
             android.content.pm.ShortcutInfo info =
                     new android.content.pm.ShortcutInfo.Builder(this, "rom:" + rom.getName())
-                            .setShortLabel(displayName(rom))
-                            .setLongLabel("Jugar " + displayName(rom) + " en Orange GBA")
+                            .setShortLabel(RomPresentation.displayName(rom))
+                            .setLongLabel("Jugar " + RomPresentation.displayName(rom) + " en Orange GBA")
                             .setIcon(icon)
                             .setIntent(launch)
                             .build();
@@ -1981,7 +1961,7 @@ public class MainActivity extends Activity {
                 SafeLogic.parseDays(prefs.texto("diasJugados", "")), today);
         StringBuilder msg = new StringBuilder();
         msg.append("🎮 Juegos en biblioteca: ").append(games.size());
-        msg.append("\n⏱ Tiempo total jugado: ").append(formatPlayTime(totalSecs));
+        msg.append("\n⏱ Tiempo total jugado: ").append(RomPresentation.formatPlayTime(totalSecs));
         msg.append("\n▶ Partidas iniciadas: ").append(totalPlays);
         msg.append("\n🔥 Racha: ").append(streak)
                 .append(streak == 1 ? " día" : " días");
@@ -1989,8 +1969,8 @@ public class MainActivity extends Activity {
         int shown = 0;
         for (File f : games) {
             if (prefs.segundos(f.getName()) <= 0 && prefs.veces(f.getName()) <= 0) continue;
-            msg.append("\n").append(++shown).append(". ").append(displayName(f))
-                    .append(" · ").append(formatPlayTime(prefs.segundos(f.getName())))
+            msg.append("\n").append(++shown).append(". ").append(RomPresentation.displayName(f))
+                    .append(" · ").append(RomPresentation.formatPlayTime(prefs.segundos(f.getName())))
                     .append(" · ").append(prefs.veces(f.getName())).append(" veces");
             if (shown >= 5) break;
         }
@@ -2074,7 +2054,7 @@ public class MainActivity extends Activity {
         input.setPadding(dp(20), dp(12), dp(20), dp(12));
         input.setMinHeight(dp(52));
         input.setText(prefs.coleccion(rom.getName()));
-        new AlertDialog.Builder(this).setTitle("Colección de " + displayName(rom)).setView(input)
+        new AlertDialog.Builder(this).setTitle("Colección de " + RomPresentation.displayName(rom)).setView(input)
                 .setPositiveButton("Guardar", (d, w) -> {
                     prefs.set("col:" + rom.getName(), input.getText().toString().trim());
                     refresh();
@@ -2111,7 +2091,7 @@ public class MainActivity extends Activity {
 
     private void renameRom(File rom) {
         android.widget.EditText input = new android.widget.EditText(this);
-        input.setText(displayName(rom));
+        input.setText(RomPresentation.displayName(rom));
         input.setPadding(dp(20), dp(12), dp(20), dp(12));
         input.setMinHeight(dp(52));
         input.setSingleLine(true);
@@ -2165,7 +2145,7 @@ public class MainActivity extends Activity {
 
     private void recordImport(File dst, boolean existed) {
         if (!recordingImport) return;
-        String name = displayName(dst);
+        String name = RomPresentation.displayName(dst);
         List<String> list = existed ? importExistingNames : importNewNames;
         if (!list.contains(name)) list.add(name);
     }
@@ -2185,7 +2165,7 @@ public class MainActivity extends Activity {
         if (!focusName.isEmpty()) {
             File[] files = romDir.listFiles();
             if (files != null) for (File f : files)
-                if (displayName(f).equals(focusName)) { highlightRom = f.getName(); break; }
+                if (RomPresentation.displayName(f).equals(focusName)) { highlightRom = f.getName(); break; }
         }
         buildUi();
         if (!highlightRom.isEmpty()) {
@@ -2459,7 +2439,7 @@ public class MainActivity extends Activity {
     private void applyPendingCovers() {
         File[] files = romDir.listFiles();
         if (files != null) for (File rom : files) {
-            Uri img = pendingCovers.get(displayName(rom).toLowerCase(java.util.Locale.ROOT));
+            Uri img = pendingCovers.get(RomPresentation.displayName(rom).toLowerCase(java.util.Locale.ROOT));
             if (img != null && !coverFile(rom).exists()) {
                 Bitmap bmp = decodeScaledUri(img, 400, 500);
                 if (bmp != null) { writeCoverPng(rom, bmp); bmp.recycle(); }
