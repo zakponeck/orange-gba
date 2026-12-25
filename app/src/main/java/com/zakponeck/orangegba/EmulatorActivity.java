@@ -99,7 +99,7 @@ public class EmulatorActivity extends Activity {
     private long lastRecordMs = 0;
     private TextView fpsView;
     private LinearLayout topBar;
-    private Button pauseBtn, speedBtn;
+    private Button pauseBtn, speedBtn, captureBtn;
     private String topPauseLabel = "", topSpeedLabel = "";
     private int lastLayoutW = 0, lastLayoutH = 0;
     private boolean lastVertical = true, relayouting = false;
@@ -215,10 +215,11 @@ public class EmulatorActivity extends Activity {
         speedBtn.getLayoutParams().width = dp(56);
         speedBtn.setOnClickListener(v -> cycleSpeed());
         top.addView(speedBtn);
-        Button capture = smallButton("📸", "Captura de pantalla (mantén para compartir)");
-        capture.setOnClickListener(v -> screenshot(paused));
-        capture.setOnLongClickListener(v -> { screenshot(paused, true); return true; });
-        top.addView(capture);
+        captureBtn = smallButton("📸", "Captura de pantalla (mantén para compartir)");
+        captureBtn.setOnClickListener(v -> screenshot(paused));
+        captureBtn.setOnLongClickListener(v -> { screenshot(paused, true); return true; });
+        applyCaptureVisibility();
+        top.addView(captureBtn);
         pauseBtn = smallButton("⏸", "Pausar juego");
         pauseBtn.setOnClickListener(v -> togglePause());
         top.addView(pauseBtn);
@@ -395,6 +396,12 @@ public class EmulatorActivity extends Activity {
             speedBtn.setText(speed);
             speedBtn.setContentDescription("Velocidad del juego " + speed);
         }
+    }
+
+    /** 📸 puede ocultarse botón por botón (v1.40); ☰ nunca, es la vía para mostrarla. */
+    private void applyCaptureVisibility() {
+        if (captureBtn != null)
+            captureBtn.setVisibility(prefs.oculto("captura") ? View.GONE : View.VISIBLE);
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -1512,8 +1519,12 @@ public class EmulatorActivity extends Activity {
     /** Editor de controles: mover/redimensionar sin recortes, opacidad, perfiles y restablecer. */
     private void showControlsDialog(boolean wasPaused) {
         paused = true;
+        int ocultos = controls != null ? controls.hiddenCount() : 0;
+        if (prefs.oculto("captura")) ocultos++;
         String[] opts = {
                 "✋ Mover y redimensionar botones",
+                "👁 Ocultar / mostrar botón por botón"
+                        + (ocultos > 0 ? " (" + ocultos + (ocultos == 1 ? " oculto)" : " ocultos)") : ""),
                 "🔘 Tamaño de todos: " + Prefs.TAMANOS_BOTONES[prefs.tamanoPreset()],
                 "🌫 Opacidad: " + prefs.opacidad() + "%",
                 "🎨 Estilo: " + Prefs.ESTILOS_BOTON[prefs.estiloBoton()],
@@ -1530,10 +1541,13 @@ public class EmulatorActivity extends Activity {
                     switch (w) {
                         case 0:
                             if (controls != null) controls.setEditMode(true);
-                            toast("Arrastra un botón · pellizca sobre él para su tamaño · arrastra/pellizca en vacío para todos · ☰ para terminar");
+                            toast("Toca un botón para ocultarlo/mostrarlo · arrastra para mover · pellizca para su tamaño · ☰ para terminar");
                             paused = true;
                             break;
                         case 1:
+                            showHideButtonsDialog(wasPaused);
+                            break;
+                        case 2:
                             new AlertDialog.Builder(this).setTitle("Tamaño de todos los botones")
                                     .setSingleChoiceItems(Prefs.TAMANOS_BOTONES, prefs.tamanoPreset(),
                                             (dd, ww) -> {
@@ -1543,7 +1557,7 @@ public class EmulatorActivity extends Activity {
                                             })
                                     .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
                             break;
-                        case 2: {
+                        case 3: {
                             String[] vals = {"20%", "35%", "50%", "70%", "85%", "100%"};
                             int[] nums = {20, 35, 50, 70, 85, 100};
                             int sel = 4;
@@ -1559,31 +1573,31 @@ public class EmulatorActivity extends Activity {
                                     .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
                             break;
                         }
-                        case 3:
+                        case 4:
                             new AlertDialog.Builder(this).setTitle("Estilo de botones")
                                     .setSingleChoiceItems(Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
                                             (dd, ww) -> { prefs.set("estiloBoton", ww); if (controls != null) controls.invalidate(); dd.dismiss(); showControlsDialog(wasPaused); })
                                     .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
                             break;
-                        case 4:
+                        case 5:
                             new AlertDialog.Builder(this).setTitle("Color de botones")
                                     .setSingleChoiceItems(Prefs.COLORES_BOTON, prefs.colorBoton(),
                                             (dd, ww) -> { prefs.set("colorBoton", ww); if (controls != null) controls.invalidate(); dd.dismiss(); showControlsDialog(wasPaused); })
                                     .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
                             break;
-                        case 5:
+                        case 6:
                             new AlertDialog.Builder(this).setTitle("Forma de botones")
                                     .setSingleChoiceItems(Prefs.FORMAS_BOTON, prefs.formaBoton(),
                                             (dd, ww) -> { prefs.set("formaBoton", ww); if (controls != null) controls.invalidate(); dd.dismiss(); showControlsDialog(wasPaused); })
                                     .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
                             break;
-                        case 6:
+                        case 7:
                             new AlertDialog.Builder(this).setTitle("Palanca analógica (8 direcciones)")
                                     .setSingleChoiceItems(Prefs.PALANCA, prefs.palanca(),
                                             (dd, ww) -> { prefs.set("palanca", ww); if (controls != null) { controls.releaseAll(); controls.loadPositions(); controls.invalidate(); } dd.dismiss(); showControlsDialog(wasPaused); })
                                     .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
                             break;
-                        case 7:
+                        case 8:
                             if (controls != null) controls.saveAllPositions();
                             prefs.set("perfilPorJuego", !prefs.perfilPorJuego());
                             if (controls != null) { controls.loadPositions(); controls.clampAll(); controls.invalidate(); }
@@ -1592,10 +1606,10 @@ public class EmulatorActivity extends Activity {
                                     : "Perfil de controles general");
                             showControlsDialog(wasPaused);
                             break;
-                        case 8:
+                        case 9:
                             new AlertDialog.Builder(this)
                                     .setTitle("Restablecer esta orientación")
-                                    .setMessage("Los botones vuelven a su posición y tamaño normales solo en "
+                                    .setMessage("Los botones vuelven a su posición y tamaño normales y se muestran los ocultos, solo en "
                                             + (isVertical() ? "vertical" : "horizontal") + ".")
                                     .setPositiveButton("Restablecer", (dd, ww) -> {
                                         if (controls != null) controls.resetCurrentOrientation();
@@ -1608,8 +1622,10 @@ public class EmulatorActivity extends Activity {
                         default:
                             new AlertDialog.Builder(this)
                                     .setTitle("Restablecer todos los controles")
-                                    .setMessage("Se borran posiciones y tamaños guardados en vertical, horizontal y perfiles por juego.")
+                                    .setMessage("Se borran posiciones, tamaños y botones ocultos guardados en vertical, horizontal y perfiles por juego. La 📸 de arriba vuelve a mostrarse.")
                                     .setPositiveButton("Restablecer todo", (dd, ww) -> {
+                                        prefs.set("bhide:captura", false);
+                                        applyCaptureVisibility();
                                         if (controls != null) controls.resetAllControls();
                                         toast("Todos los controles restablecidos");
                                         showControlsDialog(wasPaused);
@@ -1620,6 +1636,79 @@ public class EmulatorActivity extends Activity {
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
+                .show();
+    }
+
+    /**
+     * Ocultar/mostrar botón por botón (v1.40): lista con palomita = visible.
+     * Solo salen los controles que aplican ahora (palanca/macros según ajuste)
+     * más la 📸 superior; ☰ nunca se oculta porque es la vía para volver.
+     * Ocultar no borra: posición y tamaño se conservan para al mostrarlo.
+     */
+    private void showHideButtonsDialog(boolean wasPaused) {
+        paused = true;
+        if (controls == null) { showControlsDialog(wasPaused); return; }
+        java.util.List<Integer> idx = controls.applicableIndices();
+        String[] labels = new String[idx.size() + 1];
+        boolean[] checked = new boolean[idx.size() + 1];
+        for (int k = 0; k < idx.size(); k++) {
+            labels[k] = controls.buttonName(idx.get(k));
+            checked[k] = !controls.isHidden(idx.get(k));
+        }
+        labels[idx.size()] = "📸 Captura (barra de arriba)";
+        checked[idx.size()] = !prefs.oculto("captura");
+        String alcance = (isVertical() ? "vertical" : "horizontal")
+                + (prefs.perfilPorJuego() ? ", solo en este juego" : ", en todos los juegos");
+        new AlertDialog.Builder(this)
+                .setTitle("👁 Ocultar / mostrar botones")
+                .setMessage("Palomita = visible. Desmarca para ocultar ese botón ("
+                        + alcance + "). No se borra: conserva su posición y tamaño, "
+                        + "y en ✋ Mover botones se ve como fantasma para tocarlo y mostrarlo. "
+                        + "La 📸 se oculta en general. ☰ no se puede ocultar.")
+                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> {
+                    if (which < idx.size()) {
+                        controls.setHidden(idx.get(which), !isChecked);
+                        toast((isChecked ? "👁 Visible: " : "🙈 Oculto: ")
+                                + controls.buttonName(idx.get(which)));
+                    } else {
+                        prefs.set("bhide:captura", !isChecked);
+                        applyCaptureVisibility();
+                        toast(isChecked ? "👁 Visible: 📸 Captura" : "🙈 Oculto: 📸 Captura");
+                    }
+                })
+                .setPositiveButton("Listo", (d, w) -> showControlsDialog(wasPaused))
+                .setOnCancelListener(d -> showControlsDialog(wasPaused))
+                .show();
+    }
+
+    /** Toque corto sobre un botón (o su fantasma) en Editar controles. */
+    private void showEditButtonDialog(int i) {
+        if (controls == null) return;
+        paused = true;
+        boolean hidden = controls.isHidden(i);
+        String aviso = "";
+        if (!hidden && i == ControlsView.STICK && prefs.palanca() == 1)
+            aviso = "\n\nOjo: la palanca reemplaza la cruceta; si la ocultas te quedas "
+                    + "sin direcciones hasta volver a mostrarla.";
+        String alcance = (isVertical() ? "vertical" : "horizontal")
+                + (prefs.perfilPorJuego() ? ", solo en este juego" : ", en todos los juegos");
+        new AlertDialog.Builder(this)
+                .setTitle(controls.buttonName(i))
+                .setMessage((hidden
+                        ? "Este botón está oculto (" + alcance + "). Al mostrarlo vuelve "
+                                + "exacto donde estaba, con su mismo tamaño."
+                        : "Ocultarlo no lo borra (" + alcance + "): conserva posición y "
+                                + "tamaño, deja de recibir toques en el juego y aquí se "
+                                + "verá como fantasma para tocarlo y mostrarlo. También "
+                                + "puedes mostrarlo en ☰ → Controles → 👁 Ocultar / mostrar.") + aviso)
+                .setItems(new String[]{
+                        hidden ? "👁 Mostrar este botón" : "🙈 Ocultar este botón",
+                        "✋ Seguir editando sin cambiar"}, (d, w) -> {
+                    if (w == 0) {
+                        controls.setHidden(i, !hidden);
+                        toast((hidden ? "👁 Visible: " : "🙈 Oculto: ") + controls.buttonName(i));
+                    }
+                })
                 .show();
     }
 
@@ -2303,6 +2392,7 @@ public class EmulatorActivity extends Activity {
         // botones: id, etiqueta, centroX(fracción), centroY, radio(dp base)
         private static class Btn {
             int mask; String label; float fx, fy; int r; boolean rect; float scale = 1f;
+            boolean hidden = false; // oculto botón por botón (v1.40), conserva pos/tamaño
             Btn(int mask, String label, float fx, float fy, int r, boolean rect) {
                 this.mask = mask; this.label = label; this.fx = fx; this.fy = fy; this.r = r; this.rect = rect;
             }
@@ -2328,6 +2418,10 @@ public class EmulatorActivity extends Activity {
                 new Btn(0, "🕹", 0.16f, 0.75f, 42, false),
         };
         private static final int STICK = 12;
+        private static final String[] NAMES = {
+                "Cruceta ▲ arriba", "Cruceta ▼ abajo", "Cruceta ◀ izquierda", "Cruceta ▶ derecha",
+                "Botón B", "Botón A", "Botón L", "Botón R", "SELECT", "START",
+                "Macro A+B", "Macro L+R", "🕹 Palanca analógica"};
         private int stickPointer = -1, stickMask = 0;
         private float stickKnobX = 0, stickKnobY = 0;
         private final boolean[] pressed = new boolean[btns.length];
@@ -2343,6 +2437,8 @@ public class EmulatorActivity extends Activity {
         private float dragOffsetX = 0, dragOffsetY = 0, lastGroupX = 0, lastGroupY = 0;
         private final float[] groupStartScales = new float[btns.length];
         private long lastTapMs = 0; private float gestureDownY = 0; private long gestureDownMs = 0;
+        private float editDownX = 0, editDownY = 0; private long editDownMs = 0;
+        private boolean editPinched = false;
 
         ControlsView(Context c) {
             super(c);
@@ -2369,6 +2465,7 @@ public class EmulatorActivity extends Activity {
                 b.fx = prefs.posX(key, b.fx);
                 b.fy = prefs.posY(key, b.fy);
                 b.scale = prefs.escalaBoton(key);
+                b.hidden = prefs.oculto(key);
             }
         }
 
@@ -2395,6 +2492,7 @@ public class EmulatorActivity extends Activity {
                 b.fx = prefs.posX(key, b.fx);
                 b.fy = prefs.posY(key, b.fy);
                 b.scale = prefs.escalaBoton(key);
+                b.hidden = prefs.oculto(key);
             }
             clampAll();
         }
@@ -2426,6 +2524,7 @@ public class EmulatorActivity extends Activity {
                 prefs.set("posx:" + key, b.fx);
                 prefs.set("posy:" + key, b.fy);
                 prefs.set("bscale:" + key, b.scale);
+                prefs.set("bhide:" + key, b.hidden);
             }
         }
 
@@ -2435,7 +2534,7 @@ public class EmulatorActivity extends Activity {
             android.content.SharedPreferences.Editor e = sp.edit();
             for (Btn b : btns) {
                 String key = controlKey(b);
-                e.remove("posx:" + key); e.remove("posy:" + key); e.remove("bscale:" + key);
+                e.remove("posx:" + key); e.remove("posy:" + key); e.remove("bscale:" + key); e.remove("bhide:" + key);
             }
             e.apply();
             loadPositions(); clampAll(); invalidate();
@@ -2470,10 +2569,42 @@ public class EmulatorActivity extends Activity {
         }
         void clampAll() { for (Btn b : btns) clampBtn(b); }
 
-        private boolean visible(int i) {
+        /** El control aplica con los ajustes actuales (palanca/macros), oculto o no. */
+        private boolean baseVisible(int i) {
             if (i == STICK) return prefs.palanca() > 0;
             if (i < 4 && prefs.palanca() == 1) return false;
             return prefs.macros() || i < 10;
+        }
+
+        /** En juego: oculto = no se dibuja, no recibe toques, no pulsa nada. */
+        private boolean visible(int i) {
+            return SafeLogic.controlShown(baseVisible(i), btns[i].hidden, false);
+        }
+
+        String buttonName(int i) { return NAMES[i]; }
+        boolean isHidden(int i) { return btns[i].hidden; }
+
+        int hiddenCount() {
+            int n = 0;
+            for (int i = 0; i < btns.length; i++) if (baseVisible(i) && btns[i].hidden) n++;
+            return n;
+        }
+
+        /** Índices que aplican ahora, para la lista 👁 Ocultar / mostrar. */
+        java.util.List<Integer> applicableIndices() {
+            java.util.List<Integer> out = new java.util.ArrayList<>();
+            for (int i = 0; i < btns.length; i++) if (baseVisible(i)) out.add(i);
+            return out;
+        }
+
+        /** Oculta/muestra un botón sin tocar su posición ni su tamaño. */
+        void setHidden(int i, boolean hide) {
+            btns[i].hidden = hide;
+            prefs.set("bhide:" + controlKey(btns[i]), hide);
+            pressed[i] = false;
+            if (hide && i == STICK) { stickPointer = -1; stickMask = 0; stickKnobX = 0; stickKnobY = 0; }
+            publishButtons();
+            invalidate();
         }
 
         /** Suelta todos los botones (al salir de la app ninguno debe quedar pegado). */
@@ -2537,11 +2668,32 @@ public class EmulatorActivity extends Activity {
             int accent = prefs.colorBoton() > 0 ? Prefs.COLOR_BOTON_VALOR[prefs.colorBoton()]
                     : Prefs.TEMA_ACENTO[prefs.tema()];
             for (int i = 0; i < btns.length; i++) {
-                if (!visible(i)) continue;
+                // Oculto: en juego no existe; en Editar se ve fantasma tocable.
+                if (!SafeLogic.controlShown(baseVisible(i), btns[i].hidden, editMode)) continue;
                 Btn b = btns[i];
                 float cx = drawX(b), cy = drawY(b), r = radius(b);
                 RectF rect = drawRect;
                 rect.set(cx - halfW(b), cy - halfH(b), cx + halfW(b), cy + halfH(b));
+                if (b.hidden) {
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(0xFF000000); paint.setAlpha(70);
+                    drawShape(canvas, b, cx, cy, r, rect);
+                    paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(2));
+                    paint.setColor(Color.WHITE); paint.setAlpha(200);
+                    paint.setPathEffect(new android.graphics.DashPathEffect(
+                            new float[]{dp(6), dp(5)}, 0));
+                    drawShape(canvas, b, cx, cy, r, rect);
+                    paint.setPathEffect(null);
+                    canvas.drawLine(rect.left + dp(4), rect.bottom - dp(4),
+                            rect.right - dp(4), rect.top + dp(4), paint);
+                    textPaint.setColor(Color.WHITE); textPaint.setAlpha(200);
+                    textPaint.setTextSize(b.label.length() > 1 ? r * 0.55f : r * 0.9f);
+                    Paint.FontMetrics gfm = textPaint.getFontMetrics();
+                    canvas.drawText(b.label, cx, cy - (gfm.ascent + gfm.descent) / 2, textPaint);
+                    textPaint.setTextSize(Math.max(dp(9), r * 0.34f));
+                    canvas.drawText("OCULTO", cx, rect.bottom + dp(13), textPaint);
+                    continue;
+                }
                 paint.setStyle(Paint.Style.FILL);
                 switch (style) {
                     case 0: // Clásico naranja
@@ -2638,7 +2790,7 @@ public class EmulatorActivity extends Activity {
                 }
             }
             if (editMode) {
-                String hint = "Arrastra botón · pellizca botón o vacío (todos)";
+                String hint = "Toca botón: ocultar/mostrar · arrastra: mover · pellizca: tamaño";
                 textPaint.setColor(Color.WHITE); textPaint.setAlpha(255);
                 float size = dp(15);
                 textPaint.setTextSize(size);
@@ -2713,21 +2865,27 @@ public class EmulatorActivity extends Activity {
                 if (action == MotionEvent.ACTION_DOWN) {
                     dragIndex = -2; // vacío: mover todos
                     lastGroupX = x; lastGroupY = y;
+                    editDownX = x; editDownY = y;
+                    editDownMs = System.currentTimeMillis(); editPinched = false;
                     float best = Float.MAX_VALUE;
                     for (int i = 0; i < btns.length; i++) {
-                        if (!visible(i)) continue;
+                        // Fantasma oculto también se puede tocar/arrastrar aquí.
+                        if (!baseVisible(i)) continue;
                         Btn b = btns[i];
                         float cx = drawX(b), cy = drawY(b);
                         float nx = (x - cx) / Math.max(1f, halfW(b) * 1.25f);
                         float ny = (y - cy) / Math.max(1f, halfH(b) * 1.25f);
                         float dist = nx * nx + ny * ny;
-                        if (dist <= 1f && dist < best) {
-                            best = dist; dragIndex = i;
+                        // Si un fantasma tapa un botón visible, gana el visible.
+                        float eff = dist + (b.hidden ? 0.35f : 0f);
+                        if (dist <= 1f && eff < best) {
+                            best = eff; dragIndex = i;
                             dragOffsetX = cx - x; dragOffsetY = cy - y;
                         }
                     }
                     invalidate();
                 } else if (action == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() >= 2 && dragIndex != -1) {
+                    editPinched = true;
                     pinchStartDist = pointerDistance(e);
                     if (dragIndex >= 0) pinchStartScale = btns[dragIndex].scale;
                     else for (int i = 0; i < btns.length; i++) groupStartScales[i] = btns[i].scale;
@@ -2769,7 +2927,13 @@ public class EmulatorActivity extends Activity {
                     }
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     saveAllPositions();
+                    int tapped = dragIndex;
+                    boolean tap = action == MotionEvent.ACTION_UP && tapped >= 0 && !editPinched
+                            && SafeLogic.isEditTap(x - editDownX, y - editDownY,
+                                    System.currentTimeMillis() - editDownMs, dp(14));
                     dragIndex = -1; pinchStartDist = 0; invalidate();
+                    // Toque corto (sin arrastrar): ocultar/mostrar ese botón.
+                    if (tap) post(() -> showEditButtonDialog(tapped));
                 }
                 return true;
             }

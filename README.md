@@ -23,6 +23,13 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.40 (ocultar botón por botón)
+
+- **👁 Ocultar / mostrar botón por botón** en ☰ → Controles: lista con palomita = visible para cruceta (cada dirección), A, B, L, R, SELECT, START, macros A+B/L+R y 🕹 palanca cuando aplican, más la 📸 Captura de arriba. ☰ no se puede ocultar, es la vía para volver.
+- **En ✋ Mover y redimensionar botones**: un toque corto sobre un botón abre **🙈 Ocultar este botón**; arrastrar sigue moviendo y pellizcar sigue cambiando su tamaño. El botón oculto se ve ahí como **fantasma punteado «OCULTO»**: tócalo para **👁 Mostrar este botón** (también se puede arrastrar/redimensionar oculto).
+- Ocultar **no borra**: el botón conserva posición y tamaño exactos, en el juego no se dibuja ni recibe toques, y se guarda por orientación (vertical/horizontal por separado) y por juego si el perfil por juego está activado; la 📸 se oculta en general. Por defecto todo visible, como antes.
+- Restablecer controles (esta orientación, todos, o en Ajustes) también vuelve a mostrar los ocultos. Misma firma, instala encima conservando biblioteca, partidas y estados. Créditos zakponeck + vargvikernes05@gmail.com, núcleo mGBA MPL-2.0. Sin juegos ni BIOS. Compilado/publicado no es probado en teléfono.
+
 ## Novedades 1.39 (controles y captura)
 
 - **Más estilos de controles**: GBA original índigo, DS plata y Redondos NES+SNES, además de los 6 anteriores; **8 colores** y **5 formas** (redonda, cuadrada redondeada, cuadrada, píldora) en Ajustes y en ☰ → Controles.

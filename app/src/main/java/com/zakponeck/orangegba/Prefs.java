@@ -127,6 +127,8 @@ public class Prefs {
     public boolean favorito(String rom) { return sp.getBoolean("fav:" + rom, false); }
     public long ultimo(String rom) { return sp.getLong("last:" + rom, 0); }
     public int veces(String rom) { return sp.getInt("plays:" + rom, 0); }
+    /** Botón oculto botón por botón (v1.40); misma clave que posición/tamaño. */
+    public boolean oculto(String id) { return sp.getBoolean("bhide:" + id, false); }
     public float posX(String id, float def) { return Math.max(0f, Math.min(1f, sp.getFloat("posx:" + id, def))); }
     public float posY(String id, float def) { return Math.max(0f, Math.min(1f, sp.getFloat("posy:" + id, def))); }
     /**
@@ -136,7 +138,7 @@ public class Prefs {
     public void renombrarRom(String viejo, String nuevo) {
         if (viejo == null || nuevo == null || viejo.equals(nuevo)) return;
         String[] prefijos = {"fav:", "col:", "secs:", "last:", "plays:", "cheats:", "tags:", "enc:", "check:", "hackBase:", "hackVer:", "perf:", "vol:", "mute:"};
-        String[] prefijosPos = {"posx:", "posy:", "bscale:"};
+        String[] prefijosPos = {"posx:", "posy:", "bscale:", "bhide:"};
         android.content.SharedPreferences.Editor e = sp.edit();
         for (java.util.Map.Entry<String, ?> en : sp.getAll().entrySet()) {
             String k = en.getKey(), destino = null;
@@ -166,7 +168,7 @@ public class Prefs {
     }
     public void borrarPosiciones() {
         android.content.SharedPreferences.Editor e = sp.edit();
-        for (String k : sp.getAll().keySet()) if (k.startsWith("posx:") || k.startsWith("posy:") || k.startsWith("bscale:")) e.remove(k);
+        for (String k : sp.getAll().keySet()) if (k.startsWith("posx:") || k.startsWith("posy:") || k.startsWith("bscale:") || k.startsWith("bhide:")) e.remove(k);
         e.apply();
     }
     public void set(String k, int v) { sp.edit().putInt(k, v).apply(); }

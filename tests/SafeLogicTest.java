@@ -26,6 +26,7 @@ public final class SafeLogicTest {
         testLibraryPolish();
         testRomRefAndZipIndex();
         testAnalog();
+        testHiddenControls();
         System.out.println("SafeLogicTest OK: " + checks + " comprobaciones");
     }
 
@@ -301,6 +302,17 @@ public final class SafeLogicTest {
         check(SafeLogic.analogMask(1, 0) == (1 << 7), "palanca derecha");
         check(SafeLogic.analogMask(0.7f, -0.7f) == ((1 << 4) | (1 << 7)), "palanca diagonal arriba-derecha");
         check(SafeLogic.analogMask(-0.7f, 0.7f) == ((1 << 5) | (1 << 6)), "palanca diagonal abajo-izquierda");
+    }
+
+    private static void testHiddenControls() {
+        check(SafeLogic.controlShown(true, false, false), "botón normal visible en juego");
+        check(!SafeLogic.controlShown(true, true, false), "botón oculto no se dibuja en juego");
+        check(SafeLogic.controlShown(true, true, true), "botón oculto fantasma en editar");
+        check(!SafeLogic.controlShown(false, false, true), "control que no aplica no sale ni editando");
+        check(!SafeLogic.controlShown(false, true, true), "oculto que no aplica tampoco fantasma");
+        check(SafeLogic.isEditTap(3f, 4f, 200, 36f), "toque corto abre ocultar/mostrar");
+        check(!SafeLogic.isEditTap(80f, 0f, 200, 36f), "arrastre no abre ocultar/mostrar");
+        check(!SafeLogic.isEditTap(0f, 0f, 900, 36f), "mantener presionado no es toque");
     }
 
     private static void testRomRefAndZipIndex() throws Exception {

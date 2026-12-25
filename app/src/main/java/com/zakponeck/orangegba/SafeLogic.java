@@ -27,6 +27,22 @@ final class SafeLogic {
         return mask;
     }
 
+    /**
+     * Botón oculto por el usuario (v1.40): en juego no se dibuja ni recibe
+     * toques; en Editar controles se ve como fantasma tocable para mostrarlo
+     * sin perder posición ni tamaño. Si el control no aplica (palanca
+     * apagada, macros desactivadas) no se muestra ni como fantasma.
+     */
+    static boolean controlShown(boolean applies, boolean hidden, boolean editMode) {
+        return applies && (!hidden || editMode);
+    }
+
+    /** Toque corto y casi sin movimiento en Editar controles: abre ocultar/mostrar. */
+    static boolean isEditTap(float dxPx, float dyPx, long durationMs, float slopPx) {
+        return durationMs >= 0 && durationMs < 450
+                && dxPx * dxPx + dyPx * dyPx <= slopPx * slopPx;
+    }
+
     // ---------- Parches IPS / UPS / BPS ----------
     static byte[] applyPatch(byte[] rom, byte[] patch, String name) throws Exception {
         if (rom == null || patch == null) throw new Exception("ROM o parche vacío");

@@ -3505,9 +3505,9 @@ public class MainActivity extends Activity {
         addToggle(box, "Vibración al tocar", prefs.vibracion(), v -> prefs.set("vibracion", v));
         addToggle(box, "Perfil de controles por juego", prefs.perfilPorJuego(),
                 v -> prefs.set("perfilPorJuego", v));
-        addSettingButton(box, "↺ Restablecer posición de botones", v -> {
+        addSettingButton(box, "↺ Restablecer posición de botones y mostrar ocultos", v -> {
             prefs.borrarPosiciones();
-            Toast.makeText(this, "Posiciones restablecidas", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Posiciones restablecidas y botones visibles", Toast.LENGTH_SHORT).show();
         });
 
         addSection(box, "🔊 Audio y compatibilidad");
