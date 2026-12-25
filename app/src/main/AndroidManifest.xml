@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zakponeck.orangegba"
-    android:versionCode="41"
-    android:versionName="1.40">
+    android:versionCode="42"
+    android:versionName="1.41">
 
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Escaneo de ROMs en todo el teléfono/SD (solo lectura de ROMs/carátulas) -->

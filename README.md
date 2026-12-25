@@ -23,6 +23,12 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.41 (resolución de presentación)
+
+- **🖥 Resolución de presentación** en Ajustes → 📺 Pantalla y en ☰ del juego: **Original · píxel perfecto (sin suavizar)**, **480p suave**, **720p suave** y **1080p suave** (bilineal), guardada y aplicada al juego al momento, también en pausa.
+- Honesto: el núcleo mGBA sigue dibujando en su resolución nativa (**GBA 240×160, GB/GBC 160×144**). 480p/720p/1080p solo reescalan esa imagen ya dibujada con suavizado bilineal en un cuadro reutilizado (720×480, 1080×720 o 1620×1080 en GBA; ancho proporcional en GB/SGB): se ve más suave, **no es render interno HD** ni agrega detalle. 1080p usa más batería; por defecto queda Original, como antes.
+- Se mantiene todo lo anterior: ZIP sin duplicar, estilos/colores/formas/palanca, ocultar/mostrar botón por botón, ↺ Reiniciar juego con confirmación y créditos zakponeck + vargvikernes05@gmail.com, núcleo mGBA MPL-2.0. Sin juegos ni BIOS. Misma firma, instala encima. Compilado/publicado no es probado en teléfono.
+
 ## Novedades 1.40 (ocultar botón por botón)
 
 - **👁 Ocultar / mostrar botón por botón** en ☰ → Controles: lista con palomita = visible para cruceta (cada dirección), A, B, L, R, SELECT, START, macros A+B/L+R y 🕹 palanca cuando aplican, más la 📸 Captura de arriba. ☰ no se puede ocultar, es la vía para volver.

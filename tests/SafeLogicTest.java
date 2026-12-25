@@ -27,6 +27,7 @@ public final class SafeLogicTest {
         testRomRefAndZipIndex();
         testAnalog();
         testHiddenControls();
+        testPresentationSize();
         System.out.println("SafeLogicTest OK: " + checks + " comprobaciones");
     }
 
@@ -351,5 +352,17 @@ public final class SafeLogicTest {
                     && entries.get(0).crc == crc(rom),
                     "índice ZIP central nombre/tamaño/CRC");
         }
+    }
+
+    private static void testPresentationSize() {
+        // Original: sin reescalar. GBA 240x160 -> 480p/720p/1080p proporcionales.
+        check(java.util.Arrays.equals(SafeLogic.presentationSize(240, 160, 0), new int[]{240, 160}), "presentación original GBA");
+        check(java.util.Arrays.equals(SafeLogic.presentationSize(240, 160, 480), new int[]{720, 480}), "presentación 480p GBA");
+        check(java.util.Arrays.equals(SafeLogic.presentationSize(240, 160, 720), new int[]{1080, 720}), "presentación 720p GBA");
+        check(java.util.Arrays.equals(SafeLogic.presentationSize(240, 160, 1080), new int[]{1620, 1080}), "presentación 1080p GBA");
+        // GB/GBC 160x144 y SGB 256x224 conservan proporción; inválidos no explotan.
+        check(java.util.Arrays.equals(SafeLogic.presentationSize(160, 144, 720), new int[]{800, 720}), "presentación 720p GB");
+        check(java.util.Arrays.equals(SafeLogic.presentationSize(256, 224, 480), new int[]{549, 480}), "presentación 480p SGB");
+        check(java.util.Arrays.equals(SafeLogic.presentationSize(0, 0, 720), new int[]{0, 0}), "presentación inválida");
     }
 }

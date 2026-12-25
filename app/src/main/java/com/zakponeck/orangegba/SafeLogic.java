@@ -43,6 +43,18 @@ final class SafeLogic {
                 && dxPx * dxPx + dyPx * dyPx <= slopPx * slopPx;
     }
 
+    /**
+     * Tamaño del cuadro de presentación (v1.41): alto destino con el ancho
+     * proporcional al cuadro nativo, sin deformar. Alto 0 = original.
+     * Devuelve {ancho, alto}; con datos inválidos devuelve el nativo.
+     */
+    static int[] presentationSize(int frameW, int frameH, int targetH) {
+        if (frameW <= 0 || frameH <= 0) return new int[]{0, 0};
+        if (targetH <= 0) return new int[]{frameW, frameH};
+        int w = Math.max(1, Math.round(targetH * (float) frameW / frameH));
+        return new int[]{w, targetH};
+    }
+
     // ---------- Parches IPS / UPS / BPS ----------
     static byte[] applyPatch(byte[] rom, byte[] patch, String name) throws Exception {
         if (rom == null || patch == null) throw new Exception("ROM o parche vacío");

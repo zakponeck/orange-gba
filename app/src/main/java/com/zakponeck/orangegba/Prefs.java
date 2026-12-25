@@ -46,6 +46,11 @@ public class Prefs {
     public static final String[] TAMANOS_BOTONES = {"Chico", "Mediano", "Grande", "Muy grande"};
     public static final int[] TAMANO_BOTONES_VALOR = {80, 100, 125, 150};
     public static final String[] ESCALA_PANTALLA = {"Original (con bandas)", "Estirar a pantalla completa", "Recortar y llenar"};
+    // v1.41: resolución de PRESENTACIÓN. El núcleo sigue dibujando 240x160
+    // (GBA) / 160x144 (GB/GBC); 480p/720p/1080p solo reescalan ese cuadro
+    // ya dibujado con suavizado bilineal. No es render interno HD.
+    public static final String[] RESOLUCIONES = {"Original · píxel perfecto (sin suavizar)", "480p suave (bilineal)", "720p suave (bilineal)", "1080p suave (bilineal)"};
+    public static final int[] RESOLUCION_ALTO = {0, 480, 720, 1080};
     public static final String[] RENDIMIENTO = {"Equilibrado", "Rendimiento", "Ahorro batería"};
     public static final String[] ORIENTACIONES = {"Horizontal", "Vertical (GBA SP)", "Automática (sensor)"};
     public static final String[] CARCASAS_HORIZONTAL = {"Consola Orange", "Clásica morada", "Neón oscuro", "Retro gris", "Cristal azul", "3D Orange cristal", "3D Neón carbono", "3D Retro crema", "Sin carcasa"};
@@ -74,6 +79,7 @@ public class Prefs {
     public int tamanoBotones() { return Math.max(60, Math.min(160, sp.getInt("tamano", 100))); }
     public int tamanoPreset() { int t=tamanoBotones(); return t<=90?0:t<=112?1:t<=137?2:3; }
     public int escalaPantalla() { return clamp(sp.getInt("escalaPantalla", 0), ESCALA_PANTALLA.length); }
+    public int resolucionPresentacion() { return clamp(sp.getInt("resolucionPresentacion", 0), RESOLUCIONES.length); }
     public boolean escaneoAutomatico() { return sp.getBoolean("escaneoAutomatico", true); }
     public float escalaBoton(String id) { return Math.max(0.5f, Math.min(2.5f, sp.getFloat("bscale:" + id, 1f))); }
     public boolean vibracion() { return sp.getBoolean("vibracion", true); }

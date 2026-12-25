@@ -3522,6 +3522,19 @@ public class MainActivity extends Activity {
         addSection(box, "📺 Pantalla");
         addChoiceSetting(box, "📐 Pantalla del juego", Prefs.ESCALA_PANTALLA,
                 prefs.escalaPantalla(), i -> prefs.set("escalaPantalla", i));
+        addChoiceSetting(box, "🖥 Resolución de presentación", Prefs.RESOLUCIONES,
+                prefs.resolucionPresentacion(), i -> prefs.set("resolucionPresentacion", i));
+        TextView resolucionNota = new TextView(this);
+        resolucionNota.setText("El juego se sigue dibujando en su resolución nativa "
+                + "(GBA 240×160, GB/GBC 160×144). 480p/720p/1080p solo escalan esa imagen "
+                + "ya dibujada con suavizado bilineal al mostrarla: se ve más suave, pero "
+                + "no es render interno en HD ni agrega detalle. Original = píxel perfecto "
+                + "sin suavizar (salvo que elijas el filtro Suave). 1080p usa más batería.");
+        resolucionNota.setTextColor(0xFFBBBBBB);
+        resolucionNota.setTextSize(13);
+        resolucionNota.setLineSpacing(0, 1.12f);
+        resolucionNota.setPadding(dp(4), dp(2), dp(4), dp(8));
+        box.addView(resolucionNota);
         addChoiceSetting(box, "📺 Filtro de pantalla", Prefs.FILTROS, prefs.filtroPantalla(),
                 i -> { prefs.set("filtroPantalla", i); prefs.set("filtro", i == 1); });
         addChoiceSetting(box, "🎨 Paleta Game Boy", Prefs.PALETAS_GB, prefs.paletaGb(),

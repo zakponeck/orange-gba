@@ -63,6 +63,13 @@ public class EmulatorActivity extends Activity {
     private File romFile, saveFile;
     private ImageView screen;
     private Bitmap bitmap;
+    // v1.41: cuadro de presentación reescalado (bilineal) reutilizado;
+    // null en modo Original. El núcleo siempre dibuja en bitmap nativo.
+    private Bitmap presentBitmap;
+    private Canvas presentCanvas;
+    private final Paint presentPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final RectF presentDst = new RectF();
+    private volatile int cachedResolucion = 0;
     private ByteBuffer frameBuffer;
     private volatile boolean running = false, paused = false;
     /** Pausa por ciclo de vida: en segundo plano el juego y el audio se detienen. */
@@ -128,6 +135,7 @@ public class EmulatorActivity extends Activity {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = new Prefs(this);
+        cachedResolucion = prefs.resolucionPresentacion();
         applyOrientation();
         String path = getIntent().getStringExtra("rom");
         if (path == null || !new File(path).exists()) {
@@ -765,7 +773,8 @@ public class EmulatorActivity extends Activity {
                 }
                 if (!uiPending) {
                     uiPending = true;
-                    Bitmap toShow = bitmap;
+                    Bitmap scaled = presentationBitmap();
+                    Bitmap toShow = scaled != null ? scaled : bitmap;
                     runOnUiThread(() -> {
                         uiPending = false;
                         updateTopButtons();
@@ -805,6 +814,33 @@ public class EmulatorActivity extends Activity {
         }
     }
 
+
+    /**
+     * v1.41: reescala el cuadro nativo ya dibujado a la resolución de
+     * presentación elegida (480p/720p/1080p, bilineal) en un bitmap
+     * reutilizado, sin asignar memoria por frame. En Original devuelve
+     * null y se muestra el cuadro nativo tal cual (nearest / píxel
+     * perfecto). Esto NO cambia el render interno del núcleo.
+     */
+    private Bitmap presentationBitmap() {
+        int idx = cachedResolucion;
+        if (idx <= 0 || bitmap == null || bitmap.isRecycled()) return null;
+        int[] size = SafeLogic.presentationSize(frameW, frameH, Prefs.RESOLUCION_ALTO[idx]);
+        if (size[0] <= 0 || size[1] <= 0) return null;
+        synchronized (bitmapLock) {
+            if (bitmap == null || bitmap.isRecycled()) return null;
+            if (presentBitmap == null || presentBitmap.isRecycled()
+                    || presentBitmap.getWidth() != size[0]
+                    || presentBitmap.getHeight() != size[1]) {
+                // No se recicla el anterior: la UI puede estar dibujándolo.
+                presentBitmap = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.RGB_565);
+                presentCanvas = new Canvas(presentBitmap);
+            }
+            presentDst.set(0, 0, size[0], size[1]);
+            presentCanvas.drawBitmap(bitmap, null, presentDst, presentPaint);
+            return presentBitmap;
+        }
+    }
 
     private void applyScaleType() {
         if (screen == null) return;
@@ -1147,9 +1183,12 @@ public class EmulatorActivity extends Activity {
             matrix.setSaturation(filter == 9 ? 1.55f : 1.35f);
             screen.setColorFilter(new ColorMatrixColorFilter(matrix));
         } else screen.setColorFilter(null);
-        // Píxel perfecto: sin suavizado al escalar. Suave: con suavizado.
+        // Píxel perfecto: sin suavizado al escalar. Suave o resolución de
+        // presentación 480p/720p/1080p: con suavizado bilineal también en
+        // el último paso a pantalla, para que no reaparezca el dentado.
+        cachedResolucion = prefs.resolucionPresentacion();
         Paint layerPaint = new Paint();
-        if (filter == 1) layerPaint.setFlags(Paint.FILTER_BITMAP_FLAG);
+        if (filter == 1 || cachedResolucion > 0) layerPaint.setFlags(Paint.FILTER_BITMAP_FLAG);
         screen.setLayerType(View.LAYER_TYPE_HARDWARE, layerPaint);
         if (filterOverlay != null) filterOverlay.invalidate();
     }
@@ -1730,6 +1769,7 @@ public class EmulatorActivity extends Activity {
                 "🕹 Estilo de botones: " + Prefs.ESTILOS_BOTON[prefs.estiloBoton()] + " · palanca: " + Prefs.PALANCA[prefs.palanca()],
                 "🔘 Tamaño de botones: " + Prefs.TAMANOS_BOTONES[prefs.tamanoPreset()],
                 "📐 Pantalla: " + Prefs.ESCALA_PANTALLA[prefs.escalaPantalla()],
+                "🖥 Resolución: " + Prefs.RESOLUCIONES[prefs.resolucionPresentacion()],
                 "🖼 Relleno: " + Prefs.MARCOS[prefs.marco()],
                 "🎮 Carcasa horizontal: " + Prefs.CARCASAS_HORIZONTAL[prefs.carcasaHorizontal()],
                 "🔄 Orientación: " + Prefs.ORIENTACIONES[prefs.orientacion()],
@@ -1827,31 +1867,43 @@ public class EmulatorActivity extends Activity {
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
                             break;
                         case 14:
+                            new AlertDialog.Builder(this).setTitle("Resolución de presentación")
+                                    .setMessage("El núcleo sigue en 240×160 (GBA) / 160×144 (GB/GBC). "
+                                            + "480p/720p/1080p solo escalan la imagen ya dibujada con "
+                                            + "suavizado bilineal: no es render interno HD.")
+                                    .setSingleChoiceItems(Prefs.RESOLUCIONES, prefs.resolucionPresentacion(),
+                                            (dd, ww) -> { prefs.set("resolucionPresentacion", ww); applyScreenFilter();
+                                                Bitmap scaled = presentationBitmap();
+                                                if (bitmap != null) screen.setImageBitmap(scaled != null ? scaled : bitmap);
+                                                dd.dismiss(); paused = wasPaused; })
+                                    .setOnCancelListener(dd -> paused = wasPaused).show();
+                            break;
+                        case 15:
                             new AlertDialog.Builder(this).setTitle("Relleno de pantalla (estilo consola)")
                                     .setSingleChoiceItems(Prefs.MARCOS, prefs.marco(),
                                             (dd, ww) -> { prefs.set("marco", ww); if (fillBackground != null) fillBackground.invalidate(); filterOverlay.invalidate(); dd.dismiss(); paused = wasPaused; })
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
                             break;
-                        case 15:
+                        case 16:
                             new AlertDialog.Builder(this).setTitle("Carcasa horizontal")
                                     .setSingleChoiceItems(Prefs.CARCASAS_HORIZONTAL, prefs.carcasaHorizontal(),
                                             (dd, ww) -> { prefs.set("carcasaHorizontal", ww); dd.dismiss(); relayoutScreen(); paused = wasPaused; })
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
                             break;
-                        case 16:
+                        case 17:
                             new AlertDialog.Builder(this).setTitle("Orientación del juego")
                                     .setSingleChoiceItems(Prefs.ORIENTACIONES, prefs.orientacion(),
                                             (dd, ww) -> { prefs.set("orientacion", ww); dd.dismiss(); applyOrientation(); if (rootView != null) rootView.post(this::relayoutScreen); paused = wasPaused; })
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
                             break;
-                        case 17:
+                        case 18:
                             prefs.set("estadoAutomatico", !prefs.estadoAutomatico());
                             if (prefs.estadoAutomatico()) toast(saveAutoState()
                                     ? "Guardado automático activado"
                                     : "Guardado automático activado, pero no se pudo guardar ahora");
                             else toast("Guardado automático desactivado");
                             paused = wasPaused; break;
-                        case 18:
+                        case 19:
                             new AlertDialog.Builder(this).setTitle("Consola para juegos GB/GBC")
                                     .setSingleChoiceItems(Prefs.MODELOS_GB, prefs.modeloGb(),
                                             (dd, ww) -> {
@@ -1874,56 +1926,56 @@ public class EmulatorActivity extends Activity {
                                             })
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
                             break;
-                        case 19:
+                        case 20:
                             if (autoStateFile().delete()) toast("Estado automático borrado (se guardará de nuevo al salir si sigue activado)");
                             else toast("Este juego no tiene estado automático");
                             paused = wasPaused; break;
-                        case 20:
+                        case 21:
                             new AlertDialog.Builder(this).setTitle("Paleta Game Boy")
                                     .setSingleChoiceItems(Prefs.PALETAS_GB, prefs.paletaGb(),
                                             (dd, ww) -> { prefs.set("paletaGb", ww); applyCoreOptions(); dd.dismiss(); paused = wasPaused; })
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
                             break;
-                        case 21:
+                        case 22:
                             new AlertDialog.Builder(this).setTitle("Corrección de color (pantalla real)")
                                     .setSingleChoiceItems(Prefs.CORRECCION_COLOR_ETIQUETA, prefs.correccionColor(),
                                             (dd, ww) -> { prefs.set("correccionColor", ww); applyCoreOptions(); dd.dismiss(); paused = wasPaused; })
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
                             break;
-                        case 22:
+                        case 23:
                             new AlertDialog.Builder(this).setTitle("Sensor solar (Boktai)")
                                     .setSingleChoiceItems(Prefs.SOLAR_ETIQUETA, prefs.solar(),
                                             (dd, ww) -> { prefs.set("solar", ww); applyCoreOptions(); dd.dismiss(); paused = wasPaused; })
                                     .setOnCancelListener(dd -> paused = wasPaused).show();
                             break;
-                        case 23:
+                        case 24:
                             prefs.set("sensores", !prefs.sensores());
                             applyCoreOptions();
                             if (prefs.sensores()) startSensors(); else stopSensors();
                             toast(prefs.sensores() ? "Sensores activados" : "Sensores desactivados");
                             paused = wasPaused; break;
-                        case 24: {
+                        case 25: {
                             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                             pick.setType("image/*");
                             pick.addCategory(Intent.CATEGORY_OPENABLE);
                             startActivityForResult(pick, REQ_CAMERA_IMAGE);
                             paused = wasPaused; break;
                         }
-                        case 25: showGamepadRemap(wasPaused); break;
-                        case 26: toggleRecordingMp4(wasPaused); break;
-                        case 27: {
+                        case 26: showGamepadRemap(wasPaused); break;
+                        case 27: toggleRecordingMp4(wasPaused); break;
+                        case 28: {
                             persistSave(); saveAutoState();
                             Intent ex = new Intent(this, ExtrasActivity.class);
                             ex.putExtra("rom", romFile.getAbsolutePath());
                             startActivity(ex);
                             paused = wasPaused; break;
                         }
-                        case 28: showVolumeDialog(wasPaused); break;
-                        case 29: toggleTvPresentation(wasPaused); break;
-                        case 30: runLuaScript(wasPaused); break;
-                        case 31: ocrScreen(wasPaused); break;
-                        case 32: raPanel(wasPaused); break;
-                        case 33: finish(); break;
+                        case 29: showVolumeDialog(wasPaused); break;
+                        case 30: toggleTvPresentation(wasPaused); break;
+                        case 31: runLuaScript(wasPaused); break;
+                        case 32: ocrScreen(wasPaused); break;
+                        case 33: raPanel(wasPaused); break;
+                        case 34: finish(); break;
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
