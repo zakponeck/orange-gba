@@ -215,6 +215,10 @@ public class EmulatorActivity extends Activity {
         speedBtn.getLayoutParams().width = dp(56);
         speedBtn.setOnClickListener(v -> cycleSpeed());
         top.addView(speedBtn);
+        Button capture = smallButton("📸", "Captura de pantalla (mantén para compartir)");
+        capture.setOnClickListener(v -> screenshot(paused));
+        capture.setOnLongClickListener(v -> { screenshot(paused, true); return true; });
+        top.addView(capture);
         pauseBtn = smallButton("⏸", "Pausar juego");
         pauseBtn.setOnClickListener(v -> togglePause());
         top.addView(pauseBtn);
@@ -1377,12 +1381,14 @@ public class EmulatorActivity extends Activity {
         }).start();
     }
 
-    private void screenshot(boolean wasPaused) {
+    private void screenshot(boolean wasPaused) { screenshot(wasPaused, false); }
+    private void screenshot(boolean wasPaused, boolean share) {
         Bitmap shot;
         synchronized (bitmapLock) { shot = bitmap == null ? null : bitmap.copy(Bitmap.Config.ARGB_8888, false); }
         if (shot == null) { toast("Sin imagen todavía"); paused = wasPaused; return; }
         new Thread(() -> {
             boolean ok = false;
+            Uri savedUri = null;
             String name = "OrangeGBA-" + System.currentTimeMillis() + ".png";
             try {
                 if (Build.VERSION.SDK_INT >= 29) {
@@ -1393,18 +1399,32 @@ public class EmulatorActivity extends Activity {
                     Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
                     if (uri != null) try (OutputStream out = getContentResolver().openOutputStream(uri)) {
                         ok = shot.compress(Bitmap.CompressFormat.PNG, 100, out);
+                        if (ok) savedUri = uri;
                     }
                 } else {
                     File dir = new File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "OrangeGBA");
                     dir.mkdirs();
-                    try (FileOutputStream out = new FileOutputStream(new File(dir, name))) {
+                    File outFile = new File(dir, name);
+                    try (FileOutputStream out = new FileOutputStream(outFile)) {
                         ok = shot.compress(Bitmap.CompressFormat.PNG, 100, out);
                     }
                 }
             } catch (Exception ignored) {}
             shot.recycle();
             boolean done = ok;
-            runOnUiThread(() -> { toast(done ? "Captura guardada en Imágenes/OrangeGBA" : "No se pudo guardar captura"); paused = wasPaused; });
+            Uri uriFinal = savedUri;
+            runOnUiThread(() -> {
+                toast(done ? "Captura guardada en Imágenes/OrangeGBA" : "No se pudo guardar captura");
+                paused = wasPaused;
+                if (done && share && uriFinal != null) {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("image/png");
+                    send.putExtra(Intent.EXTRA_STREAM, uriFinal);
+                    send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try { startActivity(Intent.createChooser(send, "Compartir captura")); }
+                    catch (Exception ignored) {}
+                }
+            });
         }).start();
     }
 
@@ -1496,6 +1516,10 @@ public class EmulatorActivity extends Activity {
                 "✋ Mover y redimensionar botones",
                 "🔘 Tamaño de todos: " + Prefs.TAMANOS_BOTONES[prefs.tamanoPreset()],
                 "🌫 Opacidad: " + prefs.opacidad() + "%",
+                "🎨 Estilo: " + Prefs.ESTILOS_BOTON[prefs.estiloBoton()],
+                "🌈 Color: " + Prefs.COLORES_BOTON[prefs.colorBoton()],
+                "⬢ Forma: " + Prefs.FORMAS_BOTON[prefs.formaBoton()],
+                "🕹 Palanca analógica: " + Prefs.PALANCA[prefs.palanca()],
                 "👤 Perfil por juego: " + (prefs.perfilPorJuego() ? "Activado" : "Desactivado")
                         + " · orientación: " + (isVertical() ? "vertical" : "horizontal"),
                 "↺ Restablecer controles de esta orientación",
@@ -1536,6 +1560,30 @@ public class EmulatorActivity extends Activity {
                             break;
                         }
                         case 3:
+                            new AlertDialog.Builder(this).setTitle("Estilo de botones")
+                                    .setSingleChoiceItems(Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
+                                            (dd, ww) -> { prefs.set("estiloBoton", ww); if (controls != null) controls.invalidate(); dd.dismiss(); showControlsDialog(wasPaused); })
+                                    .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
+                            break;
+                        case 4:
+                            new AlertDialog.Builder(this).setTitle("Color de botones")
+                                    .setSingleChoiceItems(Prefs.COLORES_BOTON, prefs.colorBoton(),
+                                            (dd, ww) -> { prefs.set("colorBoton", ww); if (controls != null) controls.invalidate(); dd.dismiss(); showControlsDialog(wasPaused); })
+                                    .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
+                            break;
+                        case 5:
+                            new AlertDialog.Builder(this).setTitle("Forma de botones")
+                                    .setSingleChoiceItems(Prefs.FORMAS_BOTON, prefs.formaBoton(),
+                                            (dd, ww) -> { prefs.set("formaBoton", ww); if (controls != null) controls.invalidate(); dd.dismiss(); showControlsDialog(wasPaused); })
+                                    .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
+                            break;
+                        case 6:
+                            new AlertDialog.Builder(this).setTitle("Palanca analógica (8 direcciones)")
+                                    .setSingleChoiceItems(Prefs.PALANCA, prefs.palanca(),
+                                            (dd, ww) -> { prefs.set("palanca", ww); if (controls != null) { controls.releaseAll(); controls.loadPositions(); controls.invalidate(); } dd.dismiss(); showControlsDialog(wasPaused); })
+                                    .setOnCancelListener(dd -> showControlsDialog(wasPaused)).show();
+                            break;
+                        case 7:
                             if (controls != null) controls.saveAllPositions();
                             prefs.set("perfilPorJuego", !prefs.perfilPorJuego());
                             if (controls != null) { controls.loadPositions(); controls.clampAll(); controls.invalidate(); }
@@ -1544,7 +1592,7 @@ public class EmulatorActivity extends Activity {
                                     : "Perfil de controles general");
                             showControlsDialog(wasPaused);
                             break;
-                        case 4:
+                        case 8:
                             new AlertDialog.Builder(this)
                                     .setTitle("Restablecer esta orientación")
                                     .setMessage("Los botones vuelven a su posición y tamaño normales solo en "
@@ -1590,7 +1638,7 @@ public class EmulatorActivity extends Activity {
                 "✨ Trucos",
                 "📺 Filtro: " + Prefs.FILTROS[prefs.filtroPantalla()],
                 controls != null && controls.editMode ? "✔ Terminar de mover botones" : "🎛 Controles: mover, tamaño y opacidad",
-                "🕹 Estilo de botones: " + Prefs.ESTILOS_BOTON[prefs.estiloBoton()],
+                "🕹 Estilo de botones: " + Prefs.ESTILOS_BOTON[prefs.estiloBoton()] + " · palanca: " + Prefs.PALANCA[prefs.palanca()],
                 "🔘 Tamaño de botones: " + Prefs.TAMANOS_BOTONES[prefs.tamanoPreset()],
                 "📐 Pantalla: " + Prefs.ESCALA_PANTALLA[prefs.escalaPantalla()],
                 "🖼 Relleno: " + Prefs.MARCOS[prefs.marco()],
@@ -2277,7 +2325,11 @@ public class EmulatorActivity extends Activity {
                 new Btn(mask(Native.START), "START", 0.60f, 0.95f, 26, true),
                 new Btn(mask(Native.A, Native.B), "A+B", 0.84f, 0.94f, 26, true),
                 new Btn(mask(Native.L, Native.R), "L+R", 0.50f, 0.08f, 26, true),
+                new Btn(0, "🕹", 0.16f, 0.75f, 42, false),
         };
+        private static final int STICK = 12;
+        private int stickPointer = -1, stickMask = 0;
+        private float stickKnobX = 0, stickKnobY = 0;
         private final boolean[] pressed = new boolean[btns.length];
         private final boolean[] nowPressed = new boolean[btns.length];
         private final RectF drawRect = new RectF();
@@ -2335,7 +2387,7 @@ public class EmulatorActivity extends Activity {
             float[][] horiz = {
                     {lc,0.60f},{lc,0.82f},{lc-off,0.71f},{lc+off,0.71f},
                     {rc-off*0.8f,0.80f},{rc+off*0.6f,0.62f},{lc,0.24f},{rc,0.24f},
-                    {lc,0.94f},{rc,0.94f},{rc,0.42f},{lc,0.42f}};
+                    {lc,0.94f},{rc,0.94f},{rc,0.42f},{lc,0.42f},{lc,0.71f}};
             for (int i = 0; i < btns.length; i++) { btns[i].fx = horiz[i][0]; btns[i].fy = horiz[i][1]; btns[i].scale = 1f; }
             if (isVertical()) applyVerticalDefaults();
             for (Btn b : btns) {
@@ -2352,7 +2404,7 @@ public class EmulatorActivity extends Activity {
             float[][] pos = {
                     {0.22f, 0.66f}, {0.22f, 0.80f}, {0.11f, 0.73f}, {0.33f, 0.73f},
                     {0.68f, 0.76f}, {0.85f, 0.66f}, {0.14f, 0.47f}, {0.86f, 0.47f},
-                    {0.38f, 0.93f}, {0.62f, 0.93f}, {0.84f, 0.88f}, {0.50f, 0.47f}};
+                    {0.38f, 0.93f}, {0.62f, 0.93f}, {0.84f, 0.88f}, {0.50f, 0.47f}, {0.22f, 0.73f}};
             for (int i = 0; i < btns.length && i < pos.length; i++) {
                 btns[i].fx = pos[i][0];
                 btns[i].fy = pos[i][1];
@@ -2419,12 +2471,15 @@ public class EmulatorActivity extends Activity {
         void clampAll() { for (Btn b : btns) clampBtn(b); }
 
         private boolean visible(int i) {
+            if (i == STICK) return prefs.palanca() > 0;
+            if (i < 4 && prefs.palanca() == 1) return false;
             return prefs.macros() || i < 10;
         }
 
         /** Suelta todos los botones (al salir de la app ninguno debe quedar pegado). */
         void releaseAll() {
             java.util.Arrays.fill(pressed, false);
+            stickPointer = -1; stickMask = 0; stickKnobX = 0; stickKnobY = 0;
             publishButtons();
             invalidate();
         }
@@ -2442,7 +2497,7 @@ public class EmulatorActivity extends Activity {
         }
 
         private void publishButtons() {
-            int all = 0;
+            int all = stickMask;
             for (int i = 0; i < btns.length; i++) if (pressed[i] && visible(i)) all |= btns[i].mask;
             for (int id : BUTTON_IDS) Native.setButton(id, (all & (1 << id)) != 0);
         }
@@ -2479,7 +2534,8 @@ public class EmulatorActivity extends Activity {
             int style = prefs.estiloBoton();
             int alpha = prefs.opcion("altoContraste", false) ? 255
                     : (int) (255 * prefs.opacidad() / 100f);
-            int accent = Prefs.TEMA_ACENTO[prefs.tema()];
+            int accent = prefs.colorBoton() > 0 ? Prefs.COLOR_BOTON_VALOR[prefs.colorBoton()]
+                    : Prefs.TEMA_ACENTO[prefs.tema()];
             for (int i = 0; i < btns.length; i++) {
                 if (!visible(i)) continue;
                 Btn b = btns[i];
@@ -2527,6 +2583,30 @@ public class EmulatorActivity extends Activity {
                         canvas.drawCircle(cx - r * 0.35f, cy - r * 0.35f, r * 0.28f, paint);
                         textPaint.setColor(Color.WHITE);
                         break;
+                    case 6: // GBA original índigo
+                        paint.setColor(pressed[i] ? 0xFF7986CB : 0xFF3949AB); paint.setAlpha(alpha);
+                        drawShape(canvas, b, cx, cy, r, rect);
+                        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(2));
+                        paint.setColor(0xFF1A237E); paint.setAlpha(alpha);
+                        drawShape(canvas, b, cx, cy, r, rect);
+                        textPaint.setColor(0xFFFF80AB);
+                        break;
+                    case 7: // DS plata
+                        paint.setColor(pressed[i] ? Color.WHITE : 0xFFCFD8DC); paint.setAlpha(alpha);
+                        drawShape(canvas, b, cx, cy, r, rect);
+                        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(2));
+                        paint.setColor(0xFF607D8B); paint.setAlpha(alpha);
+                        drawShape(canvas, b, cx, cy, r, rect);
+                        textPaint.setColor(0xFF263238);
+                        break;
+                    case 8: // Redondos NES+SNES
+                        paint.setColor(pressed[i] ? Color.WHITE : accent); paint.setAlpha(alpha);
+                        canvas.drawCircle(cx, cy, Math.min(halfW(b), halfH(b)), paint);
+                        paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(3));
+                        paint.setColor(0xFF212121); paint.setAlpha(alpha);
+                        canvas.drawCircle(cx, cy, Math.min(halfW(b), halfH(b)), paint);
+                        textPaint.setColor(pressed[i] ? accent : Color.WHITE);
+                        break;
                     default: // Minimalista
                         paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(2));
                         paint.setColor(Color.WHITE);
@@ -2539,6 +2619,14 @@ public class EmulatorActivity extends Activity {
                 textPaint.setTextSize(b.label.length() > 1 ? r * 0.55f : r * 0.9f);
                 Paint.FontMetrics fm = textPaint.getFontMetrics();
                 canvas.drawText(b.label, cx, cy - (fm.ascent + fm.descent) / 2, textPaint);
+                if (i == STICK) {
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(accent); paint.setAlpha(alpha);
+                    canvas.drawCircle(cx + stickKnobX * r * 0.55f, cy + stickKnobY * r * 0.55f, r * 0.42f, paint);
+                    paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(2));
+                    paint.setColor(Color.WHITE); paint.setAlpha(alpha);
+                    canvas.drawCircle(cx, cy, r, paint);
+                }
                 if (editMode) {
                     paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(2));
                     paint.setColor(i == dragIndex ? Color.YELLOW : 0xAAFFFFFF); paint.setAlpha(255);
@@ -2572,8 +2660,15 @@ public class EmulatorActivity extends Activity {
         }
 
         private void drawShape(Canvas canvas, Btn b, float cx, float cy, float r, RectF rect) {
-            if (b.rect) canvas.drawRoundRect(rect, r * 0.6f, r * 0.6f, paint);
-            else canvas.drawCircle(cx, cy, r, paint);
+            switch (prefs.formaBoton()) {
+                case 1: canvas.drawCircle(cx, cy, Math.min(halfW(b), halfH(b)), paint); break;
+                case 2: canvas.drawRoundRect(rect, r * 0.35f, r * 0.35f, paint); break;
+                case 3: canvas.drawRect(rect, paint); break;
+                case 4: canvas.drawRoundRect(rect, halfH(b), halfH(b), paint); break;
+                default:
+                    if (b.rect) canvas.drawRoundRect(rect, r * 0.6f, r * 0.6f, paint);
+                    else canvas.drawCircle(cx, cy, r, paint);
+            }
         }
 
         private float pointerDistance(MotionEvent e) {
@@ -2680,6 +2775,9 @@ public class EmulatorActivity extends Activity {
             }
             boolean[] now = nowPressed;
             java.util.Arrays.fill(now, false);
+            int oldStickMask = stickMask;
+            stickMask = 0; stickKnobX = 0; stickKnobY = 0;
+            boolean stickSeen = false;
             if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL
                     && action != MotionEvent.ACTION_OUTSIDE) {
                 for (int p = 0; p < e.getPointerCount(); p++) {
@@ -2689,6 +2787,21 @@ public class EmulatorActivity extends Activity {
                     if (action == MotionEvent.ACTION_POINTER_UP && p == e.getActionIndex())
                         continue;
                     float x = e.getX(p), y = e.getY(p);
+                    if (visible(STICK)) {
+                        Btn sb = btns[STICK];
+                        float scx = drawX(sb), scy = drawY(sb), sr = radius(sb);
+                        float sdx = x - scx, sdy = y - scy;
+                        boolean wasStick = e.getPointerId(p) == stickPointer;
+                        if (wasStick || sdx * sdx + sdy * sdy <= sr * sr * 1.44f) {
+                            stickPointer = e.getPointerId(p); stickSeen = true;
+                            float len = (float) Math.sqrt(sdx * sdx + sdy * sdy);
+                            float cl = Math.min(1f, len / Math.max(1f, sr));
+                            stickKnobX = len > 0 ? sdx / len * cl : 0;
+                            stickKnobY = len > 0 ? sdy / len * cl : 0;
+                            stickMask = SafeLogic.analogMask(stickKnobX, stickKnobY);
+                            continue;
+                        }
+                    }
                     for (int i = 0; i < btns.length; i++) {
                         if (!visible(i)) continue;
                         Btn b = btns[i];
@@ -2699,7 +2812,8 @@ public class EmulatorActivity extends Activity {
                     }
                 }
             }
-            boolean changed = false;
+            if (!stickSeen) stickPointer = -1;
+            boolean changed = stickMask != oldStickMask || stickSeen;
             for (int i = 0; i < btns.length; i++) {
                 if (now[i] != pressed[i]) {
                     pressed[i] = now[i];

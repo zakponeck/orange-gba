@@ -14,6 +14,19 @@ import java.util.zip.CRC32;
 final class SafeLogic {
     private SafeLogic() {}
 
+    /** Palanca analógica -> cruceta en 8 direcciones (bits Native UP/DOWN/LEFT/RIGHT = 4/5/6/7). */
+    static int analogMask(float dx, float dy) {
+        float len = (float) Math.sqrt(dx * dx + dy * dy);
+        if (len < 0.25f) return 0;
+        float nx = dx / len, ny = dy / len;
+        int mask = 0;
+        if (ny < -0.38f) mask |= 1 << 4;
+        if (ny > 0.38f) mask |= 1 << 5;
+        if (nx < -0.38f) mask |= 1 << 6;
+        if (nx > 0.38f) mask |= 1 << 7;
+        return mask;
+    }
+
     // ---------- Parches IPS / UPS / BPS ----------
     static byte[] applyPatch(byte[] rom, byte[] patch, String name) throws Exception {
         if (rom == null || patch == null) throw new Exception("ROM o parche vacío");

@@ -23,6 +23,14 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.39 (controles y captura)
+
+- **Más estilos de controles**: GBA original índigo, DS plata y Redondos NES+SNES, además de los 6 anteriores; **8 colores** y **5 formas** (redonda, cuadrada redondeada, cuadrada, píldora) en Ajustes y en ☰ → Controles.
+- **🕹 Palanca analógica**: apagada, reemplaza la cruceta o extra junto a ella; mueve la cruceta en **8 direcciones** con zona muerta y diagonales, se tiñe con estilo/color y se mueve/redimensiona en Editar controles por orientación/perfil. GBA no tiene analógico real.
+- **📸 Captura visible arriba**: un toque guarda PNG en Imágenes/OrangeGBA; mantener presionado captura y comparte.
+- **🧹 Liberar espacio más claro**: muestra referencias, copias internas en datos y temporales en caché por separado.
+- Misma firma, instala encima conservando biblioteca, partidas y estados. Créditos zakponeck + vargvikernes05@gmail.com, núcleo mGBA MPL-2.0. Sin juegos ni BIOS. Compilado/publicado no es probado en teléfono.
+
 ## Novedades 1.38 (ZIP sin duplicar)
 
 - **ZIP sin extraer ni duplicar**: agregar o escanear ZIP/7z/RAR y ROMs sueltas ya no copia los juegos a los datos de la app. La biblioteca guarda una referencia ligera (cientos de bytes) a tu archivo original y al jugar se lee solo ese juego a memoria, como My Boy/DraStic. El ZIP se indexa por su directorio central, sin descomprimirlo al escanear.

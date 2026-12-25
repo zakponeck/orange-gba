@@ -23,7 +23,11 @@ public class Prefs {
     public static final String[] TEMAS = {"Naranja", "Oscuro", "AMOLED", "Azul", "Morado", "Verde"};
     public static final int[] TEMA_FONDO = {0xFF1A120B, 0xFF141414, 0xFF000000, 0xFF0B1626, 0xFF1B0F2A, 0xFF0B2016};
     public static final int[] TEMA_ACENTO = {0xFFFF7A00, 0xFFFF7A00, 0xFFFF7A00, 0xFF2196F3, 0xFF9C27B0, 0xFF00C853};
-    public static final String[] ESTILOS_BOTON = {"Clásico naranja", "Cristal", "Neón", "Retro gris", "Burbuja", "Minimalista"};
+    public static final String[] ESTILOS_BOTON = {"Clásico naranja", "Cristal", "Neón", "Retro gris", "Burbuja", "Minimalista", "GBA original índigo", "DS plata", "Redondos NES+SNES"};
+    public static final String[] COLORES_BOTON = {"Automático del estilo", "Naranja", "Azul", "Morado", "Verde", "Rosa", "Gris plata", "Negro"};
+    public static final int[] COLOR_BOTON_VALOR = {0, 0xFFFF7A00, 0xFF2196F3, 0xFF9C27B0, 0xFF00C853, 0xFFE91E63, 0xFFB0BEC5, 0xFF212121};
+    public static final String[] FORMAS_BOTON = {"Automática", "Redonda", "Cuadrada redondeada", "Cuadrada", "Píldora"};
+    public static final String[] PALANCA = {"Apagada", "Reemplaza la cruceta", "Extra junto a la cruceta"};
     public static final String[] VISTAS = {"Cuadrícula carátulas", "Lista", "Cuadrícula grande"};
     public static final String[] FILTROS = {"Ninguno", "Suave", "LCD", "CRT", "Colores vivos", "Píxel perfecto", "CRT suave", "LCD rejilla", "Scanlines", "Saturado cine"};
     public static final String[] ORDENES = {"Favoritos y nombre", "Nombre A-Z", "Nombre Z-A", "Recientes", "Más jugados", "Tiempo jugado", "Tamaño"};
@@ -62,6 +66,9 @@ public class Prefs {
     }
     public int tema() { return clamp(sp.getInt("tema", 0), TEMAS.length); }
     public int estiloBoton() { return clamp(sp.getInt("estiloBoton", 0), ESTILOS_BOTON.length); }
+    public int colorBoton() { return clamp(sp.getInt("colorBoton", 0), COLORES_BOTON.length); }
+    public int formaBoton() { return clamp(sp.getInt("formaBoton", 0), FORMAS_BOTON.length); }
+    public int palanca() { return clamp(sp.getInt("palanca", 0), PALANCA.length); }
     public int vista() { return clamp(sp.getInt("vista", 0), VISTAS.length); }
     public int opacidad() { return Math.max(20, Math.min(100, sp.getInt("opacidad", 85))); }
     public int tamanoBotones() { return Math.max(60, Math.min(160, sp.getInt("tamano", 100))); }

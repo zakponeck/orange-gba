@@ -25,6 +25,7 @@ public final class SafeLogicTest {
         testRomPresentation();
         testLibraryPolish();
         testRomRefAndZipIndex();
+        testAnalog();
         System.out.println("SafeLogicTest OK: " + checks + " comprobaciones");
     }
 
@@ -293,6 +294,13 @@ public final class SafeLogicTest {
         File[] children = file.listFiles();
         if (children != null) for (File child : children) deleteTree(child);
         file.delete();
+    }
+
+    private static void testAnalog() {
+        check(SafeLogic.analogMask(0, 0) == 0, "palanca zona muerta");
+        check(SafeLogic.analogMask(1, 0) == (1 << 7), "palanca derecha");
+        check(SafeLogic.analogMask(0.7f, -0.7f) == ((1 << 4) | (1 << 7)), "palanca diagonal arriba-derecha");
+        check(SafeLogic.analogMask(-0.7f, 0.7f) == ((1 << 5) | (1 << 6)), "palanca diagonal abajo-izquierda");
     }
 
     private static void testRomRefAndZipIndex() throws Exception {

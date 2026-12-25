@@ -377,12 +377,23 @@ public class MainActivity extends Activity {
             if (RomRef.isRef(f)) { refs++; referenced += Math.max(0, RomRef.displaySize(f)); }
             else { copies++; internal += f.length(); }
         }
+        long temps = 0;
+        File cache = getCacheDir();
+        File[] cacheFiles = cache == null ? null : cache.listFiles();
+        if (cacheFiles != null) for (File f : cacheFiles) {
+            if (f.isDirectory() && f.getName().equals("romtemp")) {
+                File[] inner = f.listFiles();
+                if (inner != null) for (File g : inner) if (g.isFile()) temps += g.length();
+            } else if (f.getName().startsWith("orange-archive")) temps += f.length();
+        }
         String msg = "ZIP y ROMs se leen desde tu archivo original, sin "
                 + "descomprimirlos ni duplicarlos en los datos de Orange GBA.\n\n"
                 + "🔗 Referencias sin duplicar: " + refs + " juego(s) · "
                 + SafeLogic.formatBytes(referenced) + " en tus archivos originales\n"
                 + "💾 Copias internas antiguas: " + copies + " juego(s) · "
-                + SafeLogic.formatBytes(internal) + " ocupando datos de la app\n\n"
+                + SafeLogic.formatBytes(internal) + " ocupando datos de la app\n"
+                + "🗑 Temporales en caché: " + SafeLogic.formatBytes(temps)
+                + " (borrar caché sí los quita; las copias internas están en datos)\n\n"
                 + "«Liberar espacio» borra temporales y reescanea tus carpetas/"
                 + "teléfono/SD: cada copia que coincida con su ZIP/ROM original "
                 + "(tamaño y CRC) se convierte en referencia y se libera su espacio. "
@@ -3478,6 +3489,12 @@ public class MainActivity extends Activity {
         addSection(box, "🕹 Controles");
         addChoiceSetting(box, "🕹 Estilo de botones", Prefs.ESTILOS_BOTON, prefs.estiloBoton(),
                 i -> prefs.set("estiloBoton", i));
+        addChoiceSetting(box, "🌈 Color de botones", Prefs.COLORES_BOTON, prefs.colorBoton(),
+                i -> prefs.set("colorBoton", i));
+        addChoiceSetting(box, "⬢ Forma de botones", Prefs.FORMAS_BOTON, prefs.formaBoton(),
+                i -> prefs.set("formaBoton", i));
+        addChoiceSetting(box, "🕹 Palanca analógica (8 direcciones)", Prefs.PALANCA, prefs.palanca(),
+                i -> prefs.set("palanca", i));
         addSlider(box, "Opacidad de botones", prefs.opacidad(), 20, 100,
                 v -> prefs.set("opacidad", v));
         addSlider(box, "Tamaño de botones", prefs.tamanoBotones(), 60, 160,
