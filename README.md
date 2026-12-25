@@ -23,6 +23,13 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.38 (ZIP sin duplicar)
+
+- **ZIP sin extraer ni duplicar**: agregar o escanear ZIP/7z/RAR y ROMs sueltas ya no copia los juegos a los datos de la app. La biblioteca guarda una referencia ligera (cientos de bytes) a tu archivo original y al jugar se lee solo ese juego a memoria, como My Boy/DraStic. El ZIP se indexa por su directorio central, sin descomprimirlo al escanear.
+- **🧹 Liberar espacio · ZIP sin duplicar** en ☰: borra temporales y reescanea carpetas/teléfono/SD; cada copia interna antigua que coincida con su original (tamaño y CRC) se convierte en referencia y libera su espacio, sin tocar originales, partidas ni estados. Al actualizar, un escaneo de migración lo intenta una vez si ya hay permiso.
+- Estadísticas e información distinguen referencias sin duplicar de copias internas y cuánto ocupan estas en datos de la app. Multijugador usa un único temporal en caché y lo borra al salir; la partida normal no crea temporal.
+- Misma firma, instala encima conservando biblioteca, partidas y estados. Créditos zakponeck + vargvikernes05@gmail.com, núcleo mGBA MPL-2.0. Sin juegos ni BIOS. Compilado/publicado no es probado en teléfono.
+
 ## Novedades 1.37 (pulido)
 
 - **Acciones rápidas visibles en la cabecera**: 🔎 buscar (abre ☰ con el buscador listo para escribir), 🎲 juego al azar de la vista actual y ▶ continuar el último juego, sin abrir el menú lateral ni tapar portadas.

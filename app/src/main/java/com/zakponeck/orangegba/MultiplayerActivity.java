@@ -69,7 +69,18 @@ public class MultiplayerActivity extends Activity {
             roms = rom2 == null ? new String[]{rom1} : new String[]{rom1, rom2};
         }
         count = Math.max(1, Math.min(4, roms.length));
-        final String[] romPaths = roms;
+        // Referencias ZIP: temporal único en caché para el núcleo nativo,
+        // borrado al salir (la partida normal carga en memoria sin temporal).
+        final String[] romPaths = new String[count];
+        try {
+            for (int i = 0; i < count; i++)
+                romPaths[i] = RomLoader.materializeTemp(this, new File(roms[i]))
+                        .getAbsolutePath();
+        } catch (Exception e) {
+            Toast.makeText(this, "No se pudo leer el juego desde su ZIP/original: "
+                    + e.getMessage(), Toast.LENGTH_LONG).show();
+            finish(); return;
+        }
         File saveDir = new File(getFilesDir(), "saves"); saveDir.mkdirs();
         final String[] saves = new String[count];
         for (int i = 0; i < count; i++)
@@ -605,6 +616,7 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
         joinQuietly(audioThread);
         if (wasRunning) nativeExec.execute(MultiplayerNative::unload);
         nativeExec.shutdown();
+        RomLoader.cleanupTemps(this);
         super.onDestroy();
     }
 

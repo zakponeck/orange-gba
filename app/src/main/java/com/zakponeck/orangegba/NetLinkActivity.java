@@ -272,7 +272,7 @@ public class NetLinkActivity extends Activity {
     private RomBundle ownBundle() throws Exception {
         RomBundle b = new RomBundle();
         b.name = ownRom.getName();
-        b.rom = readAll(ownRom);
+        b.rom = RomLoader.load(this, ownRom);
         File saveDir = new File(getFilesDir(), "saves"); saveDir.mkdirs();
         b.save = readAll(new File(saveDir, ownRom.getName() + ".sav"));
         return b;
@@ -404,7 +404,7 @@ public class NetLinkActivity extends Activity {
             for (int p = 0; p < players; p++) {
                 names[p] = roster[p].name;
                 if (p == localPlayer) {
-                    roms[p] = ownRom.getAbsolutePath();
+                    roms[p] = RomLoader.materializeTemp(this, ownRom).getAbsolutePath();
                     saves[p] = new File(saveDir, ownRom.getName() + ".sav").getAbsolutePath();
                 } else {
                     File rom = new File(dir, "p" + (p + 1) + "-" + roster[p].name);
@@ -985,6 +985,7 @@ public class NetLinkActivity extends Activity {
             MultiplayerNative.setNetplay(false);
         });
         nativeExec.shutdown();
+        RomLoader.cleanupTemps(this);
         super.onDestroy();
     }
 

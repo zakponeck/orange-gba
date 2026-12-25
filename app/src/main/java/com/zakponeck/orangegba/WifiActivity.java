@@ -507,7 +507,7 @@ Compat.applyInsets(root, dp(20), dp(20), dp(20), dp(20));
 
     private void sendBundle(DataOutputStream out) throws Exception {
         File saveDir = new File(getFilesDir(), "saves"); saveDir.mkdirs();
-        byte[] rom = readAll(ownRom);
+        byte[] rom = RomLoader.load(this, ownRom);
         byte[] save = readAll(new File(saveDir, ownRom.getName() + ".sav"));
         out.writeInt(MAGIC); out.writeInt(1);
         out.writeUTF(ownRom.getName());
@@ -586,8 +586,11 @@ Compat.applyInsets(root, dp(20), dp(20), dp(20), dp(20));
 
     // ---------- Juego ----------
     private void startGame(File remoteRom, File remoteSave, File ownSave, String remoteName) {
-        String rom0 = (host ? ownRom : remoteRom).getAbsolutePath();
-        String rom1 = (host ? remoteRom : ownRom).getAbsolutePath();
+        File ownPlay;
+        try { ownPlay = RomLoader.materializeTemp(this, ownRom); }
+        catch (Exception e) { fail("No se pudo leer tu juego desde su ZIP/original: " + e.getMessage()); return; }
+        String rom0 = (host ? ownPlay : remoteRom).getAbsolutePath();
+        String rom1 = (host ? remoteRom : ownPlay).getAbsolutePath();
         String save0 = (host ? ownSave : remoteSave).getAbsolutePath();
         String save1 = (host ? remoteSave : ownSave).getAbsolutePath();
         MultiplayerNative.setNetplay(true);
@@ -1129,6 +1132,7 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
         });
         else MultiplayerNative.setNetplay(false);
         nativeExec.shutdown();
+        RomLoader.cleanupTemps(this);
         super.onDestroy();
     }
 

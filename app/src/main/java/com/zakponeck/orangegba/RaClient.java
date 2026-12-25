@@ -78,14 +78,8 @@ public final class RaClient {
 
     public static String panel(Context ctx, File rom, String user, String key,
                                boolean gb, Alert alert) throws Exception {
-        byte[] data;
-        try (InputStream in = new FileInputStream(rom);
-             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-            data = bos.toByteArray();
-        }
+        // Referencia ZIP/ROM: hash desde el original en memoria, sin copia.
+        byte[] data = RomLoader.load(ctx, rom);
         List<String> hashes = new ArrayList<>();
         hashes.add(md5(data, 0, data.length));
         if (data.length > 0x150) hashes.add(md5(data, 0x134, 0x1B)); // cabecera GB

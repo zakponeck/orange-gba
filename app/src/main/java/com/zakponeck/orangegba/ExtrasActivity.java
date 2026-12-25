@@ -473,7 +473,7 @@ public class ExtrasActivity extends Activity {
         } else if(req==REQ_PATCH&&romFile!=null){
             String name=queryName(uri);
             new Thread(()->{try{
-                byte[] rom=readAll(new FileInputStream(romFile));byte[] patch=readAll(getContentResolver().openInputStream(uri));
+                byte[] rom=RomLoader.load(this,romFile);byte[] patch=readAll(getContentResolver().openInputStream(uri));
                 byte[] out=applyPatch(rom,patch,name);
                 String outName=base(romFile)+" (parcheado)"+ext(romFile);File dst=new File(romDir,outName);int i=2;while(dst.exists())dst=new File(romDir,base(romFile)+" (parcheado "+(i++)+")"+ext(romFile));
                 try(FileOutputStream o=new FileOutputStream(dst)){o.write(out);}

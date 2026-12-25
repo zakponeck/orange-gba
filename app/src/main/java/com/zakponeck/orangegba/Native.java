@@ -17,6 +17,13 @@ public class Native {
     /** Imagen elegida por el usuario como fuente de Game Boy Camera (ARGB). */
     public static native void setCameraFrame(int[] argb, int width, int height);
     public static native boolean loadGame(String romPath);
+    /**
+     * Carga la ROM desde memoria (juego leído dentro de un ZIP/7z/RAR sin
+     * extraerlo a disco). {@code romName} conserva la extensión para que
+     * mGBA detecte la consola igual que con la ruta del archivo.
+     */
+    public static native boolean loadGameBytes(byte[] data, String romName);
+    /** Carga desde memoria: ZIP/ROM original sin copia permanente en disco. */
     public static native void runFrame();
     /** Devuelve ancho | (alto << 16); escribe RGB565 en el buffer directo. */
     public static native int copyFrame(ByteBuffer buffer);

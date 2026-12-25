@@ -437,6 +437,23 @@ Java_com_zakponeck_orangegba_Native_loadGame(JNIEnv* env, jclass clazz, jstring 
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_zakponeck_orangegba_Native_loadGameBytes(JNIEnv* env, jclass clazz, jbyteArray data, jstring romName) {
+    (void)clazz;
+    if (!R.load_game || !data) return JNI_FALSE;
+    jsize size = (*env)->GetArrayLength(env, data);
+    if (size <= 0 || size > 64L * 1024 * 1024) return JNI_FALSE;
+    void* buf = malloc((size_t)size);
+    if (!buf) return JNI_FALSE;
+    (*env)->GetByteArrayRegion(env, data, 0, size, (jbyte*)buf);
+    const char* name = romName ? (*env)->GetStringUTFChars(env, romName, NULL) : NULL;
+    struct retro_game_info info = { name ? name : "rom.gba", buf, (size_t)size, NULL };
+    bool ok = R.load_game(&info);
+    if (name) (*env)->ReleaseStringUTFChars(env, romName, name);
+    free(buf);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL
 Java_com_zakponeck_orangegba_Native_runFrame(JNIEnv* env, jclass clazz) {
     (void)env; (void)clazz; if (R.run) R.run();

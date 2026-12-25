@@ -426,7 +426,21 @@ public class EmulatorActivity extends Activity {
             toast("No se pudo cargar el núcleo mGBA");
             finish(); return;
         }
-        if (!Native.loadGame(romFile.getAbsolutePath())) {
+        boolean romLoaded;
+        if (RomRef.isRef(romFile)) {
+            // ZIP/ROM original -> memoria, sin descomprimir ni duplicar en datos.
+            try {
+                byte[] romData = RomLoader.load(this, romFile);
+                romLoaded = Native.loadGameBytes(romData, romFile.getName());
+            } catch (Exception e) {
+                toast("No se pudo leer el juego desde su archivo original: "
+                        + e.getMessage() + ". Revisa que el ZIP/ROM siga en su carpeta.");
+                Native.unload(); finish(); return;
+            }
+        } else {
+            romLoaded = Native.loadGame(romFile.getAbsolutePath());
+        }
+        if (!romLoaded) {
             toast("No se pudo abrir la ROM");
             Native.unload(); finish(); return;
         }

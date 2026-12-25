@@ -116,6 +116,9 @@ public class MainActivity extends Activity {
     private final List<String> importNewNames = new ArrayList<>();
     private final List<String> importExistingNames = new ArrayList<>();
     private volatile boolean recordingImport = false;
+    /** Conversión de copias internas a referencias (liberar espacio). */
+    private volatile int lastConverted = 0;
+    private volatile long lastFreedBytes = 0;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -123,6 +126,9 @@ public class MainActivity extends Activity {
         prefs = new Prefs(this);
         romDir = new File(getFilesDir(), "roms"); romDir.mkdirs();
         coverDir = new File(getFilesDir(), "covers"); coverDir.mkdirs();
+        // Temporales de sesiones anteriores (multijugador/7z/RAR): nunca
+        // deben quedarse ocupando datos como si fueran juegos importados.
+        new Thread(() -> RomLoader.cleanupTemps(this)).start();
         buildUi();
         autoScanSavedFolder();
         handleShortcutIntent(getIntent());
@@ -238,6 +244,8 @@ public class MainActivity extends Activity {
             return;
         }
         lastScanError = "";
+        lastConverted = 0;
+        lastFreedBytes = 0;
         updateScanUi();
         if (manual) Toast.makeText(this, "🔎 Escaneando ROMs del teléfono, SD y carpetas…",
                 Toast.LENGTH_LONG).show();
@@ -261,7 +269,13 @@ public class MainActivity extends Activity {
             postUi(() -> {
                 refresh();
                 String msg = "🔎 Escaneo: " + fc[0] + " ROM(s) nuevas · " + fc[1]
-                        + " ya existían/ignoradas · " + totalRoms + " en la biblioteca";
+                        + " ya existían/ignoradas · " + totalRoms + " en la biblioteca"
+                        + (lastConverted > 0
+                                ? "\n🧹 " + lastConverted + " copia(s) interna(s) convertidas "
+                                        + "a referencia ZIP/original sin duplicar · liberados "
+                                        + SafeLogic.formatBytes(lastFreedBytes)
+                                        + " (partidas y estados intactos)"
+                                : "");
                 if (!lastScanError.isEmpty()) msg += "\n⚠ " + lastScanError;
                 if (manual || fc[0] > 0 || !lastScanError.isEmpty())
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
@@ -318,12 +332,80 @@ public class MainActivity extends Activity {
 
     /** Escaneo automático al iniciar: carpetas siempre; sistema cada 6 h. */
     private void autoScanSavedFolder() {
-        if (autoScanDone || !prefs.escaneoAutomatico()) return;
+        if (autoScanDone) return;
+        // Migración 1.38: si aún hay copias internas y ya hay acceso a las
+        // carpetas/teléfono, un escaneo las convierte a referencias y libera
+        // el espacio duplicado sin tocar partidas. Una sola vez automática;
+        // después queda el botón «Liberar espacio» del menú.
+        boolean migrationDue = !prefs.opcion("zipRefMig138", false)
+                && hasInternalCopies()
+                && (!savedFolders().isEmpty() || hasAllFilesAccess());
+        if (migrationDue) {
+            prefs.set("zipRefMig138", "1");
+            autoScanDone = true;
+            scanEverything(true);
+            return;
+        }
+        if (!prefs.escaneoAutomatico()) return;
         boolean systemDue = hasAllFilesAccess()
                 && System.currentTimeMillis() - ultimoEscaneoSistema() > 6L * 3600 * 1000;
         if (savedFolders().isEmpty() && !systemDue) return;
         autoScanDone = true;
         scanEverything(false);
+    }
+
+    private boolean hasInternalCopies() {
+        File[] files = romDir == null ? null : romDir.listFiles();
+        if (files == null) return false;
+        for (File f : files) {
+            String low = f.getName().toLowerCase(java.util.Locale.ROOT);
+            if ((low.endsWith(".gba") || low.endsWith(".gb") || low.endsWith(".gbc")
+                    || low.endsWith(".sgb")) && !RomRef.isRef(f)) return true;
+        }
+        return false;
+    }
+
+    /** Limpieza visible: temporales + convertir copias a referencias. */
+    private void showFreeSpace() {
+        long internal = 0, referenced = 0;
+        int copies = 0, refs = 0;
+        File[] files = romDir.listFiles();
+        if (files != null) for (File f : files) {
+            String low = f.getName().toLowerCase(java.util.Locale.ROOT);
+            if (!(low.endsWith(".gba") || low.endsWith(".gb") || low.endsWith(".gbc")
+                    || low.endsWith(".sgb"))) continue;
+            if (RomRef.isRef(f)) { refs++; referenced += Math.max(0, RomRef.displaySize(f)); }
+            else { copies++; internal += f.length(); }
+        }
+        String msg = "ZIP y ROMs se leen desde tu archivo original, sin "
+                + "descomprimirlos ni duplicarlos en los datos de Orange GBA.\n\n"
+                + "🔗 Referencias sin duplicar: " + refs + " juego(s) · "
+                + SafeLogic.formatBytes(referenced) + " en tus archivos originales\n"
+                + "💾 Copias internas antiguas: " + copies + " juego(s) · "
+                + SafeLogic.formatBytes(internal) + " ocupando datos de la app\n\n"
+                + "«Liberar espacio» borra temporales y reescanea tus carpetas/"
+                + "teléfono/SD: cada copia que coincida con su ZIP/ROM original "
+                + "(tamaño y CRC) se convierte en referencia y se libera su espacio. "
+                + "No se borran originales, partidas ni estados.";
+        new AlertDialog.Builder(this)
+                .setTitle("🧹 Liberar espacio · ZIP sin duplicar")
+                .setMessage(msg)
+                .setPositiveButton("Liberar espacio", (d, w) -> {
+                    new Thread(() -> {
+                        long freed = RomLoader.cleanupTemps(this);
+                        postUi(() -> {
+                            if (freed > 0) Toast.makeText(this,
+                                    "🧹 Temporales borrados: "
+                                            + SafeLogic.formatBytes(freed),
+                                    Toast.LENGTH_LONG).show();
+                            if (!savedFolders().isEmpty() || hasAllFilesAccess())
+                                scanEverything(true);
+                            else requestSystemScan();
+                        });
+                    }).start();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     private long ultimoEscaneoSistema() {
@@ -583,6 +665,8 @@ public class MainActivity extends Activity {
                                 totalRoms + " juego(s) en la biblioteca", Toast.LENGTH_SHORT).show(); }
                     }).show();
         });
+        addDrawerItem(box, "🧹 Liberar espacio · ZIP sin duplicar", false,
+                v -> { closeDrawer(false); showFreeSpace(); });
         addDrawerItem(box, "↻ Refrescar", false, v -> {
             closeDrawer(false); refresh();
             Toast.makeText(this, totalRoms + " juego(s) en la biblioteca",
@@ -1261,7 +1345,7 @@ public class MainActivity extends Activity {
                 case 3: v = prefs.ultimo(n); break;
                 case 4: v = prefs.veces(n); break;
                 case 5: v = prefs.segundos(n); break;
-                case 6: v = f.length(); break;
+                case 6: v = RomRef.displaySize(f); break;
                 default:
                     v = prefs.biblioteca() == 2 ? prefs.ultimo(n)
                             : prefs.biblioteca() == 3 ? prefs.veces(n)
@@ -2027,7 +2111,10 @@ public class MainActivity extends Activity {
                         case 7:
                             new AlertDialog.Builder(this).setTitle(RomPresentation.displayName(rom))
                                     .setMessage("Archivo: " + rom.getName() + "\nTamaño: " +
-                                            String.format(java.util.Locale.ROOT, "%.2f MB", rom.length() / 1048576.0) +
+                                            String.format(java.util.Locale.ROOT, "%.2f MB", RomRef.displaySize(rom) / 1048576.0)
+                                            + "\nOrigen: " + (RomRef.isRef(rom)
+                                                    ? "archivo original (ZIP/ROM sin duplicar)"
+                                                    : "copia interna antigua · ☰ → Liberar espacio") +
                                             "\nVeces jugado: " + prefs.veces(rom.getName()) +
                                             "\nFavorito: " + (prefs.favorito(rom.getName()) ? "sí" : "no") +
                                             "\nColección: " + (prefs.coleccion(rom.getName()).isEmpty() ? "—" : prefs.coleccion(rom.getName())) +
@@ -2113,6 +2200,8 @@ public class MainActivity extends Activity {
         int totalPlays = 0;
         int favorites = 0, neverPlayed = 0, saves = 0, manualStates = 0, autoStates = 0;
         int gba = 0, gbc = 0, gb = 0, sgb = 0;
+        long internalBytes = 0;
+        int refGames = 0, copyGames = 0;
         File statesDir = new File(getFilesDir(), "states");
         if (files != null) for (File f : files) {
             String low = f.getName().toLowerCase(java.util.Locale.ROOT);
@@ -2121,7 +2210,9 @@ public class MainActivity extends Activity {
             games.add(f);
             totalSecs += prefs.segundos(f.getName());
             totalPlays += prefs.veces(f.getName());
-            totalRomBytes += Math.max(0L, f.length());
+            totalRomBytes += Math.max(0L, RomRef.displaySize(f));
+            if (RomRef.isRef(f)) refGames++;
+            else { copyGames++; internalBytes += f.length(); }
             if (prefs.favorito(f.getName())) favorites++;
             if (prefs.veces(f.getName()) <= 0 && prefs.segundos(f.getName()) <= 0
                     && prefs.ultimo(f.getName()) <= 0) neverPlayed++;
@@ -2145,8 +2236,12 @@ public class MainActivity extends Activity {
                 .append(" · GB ").append(gb).append(" · SGB ").append(sgb);
         msg.append("\n★ Favoritos: ").append(favorites)
                 .append(" · nunca jugados: ").append(neverPlayed);
-        msg.append("\n💾 ROMs importadas: ").append(SafeLogic.formatBytes(totalRomBytes))
+        msg.append("\n💾 Juegos (tamaño real): ").append(SafeLogic.formatBytes(totalRomBytes))
                 .append(" · partidas .sav: ").append(saves);
+        msg.append("\n🔗 Sin duplicar (ZIP/original): ").append(refGames)
+                .append(" · copias internas: ").append(copyGames)
+                .append(" (").append(SafeLogic.formatBytes(internalBytes))
+                .append(" en datos de la app)");
         msg.append("\n📂 Estados manuales: ").append(manualStates)
                 .append(" · automáticos: ").append(autoStates);
         msg.append("\n⏱ Tiempo total jugado: ").append(RomPresentation.formatPlayTime(totalSecs));
@@ -2385,10 +2480,125 @@ public class MainActivity extends Activity {
         Toast.makeText(this, msg.toString(), Toast.LENGTH_LONG).show();
     }
 
+
+    private long crc32File(File f) {
+        try (InputStream in = new FileInputStream(f)) {
+            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) crc.update(buf, 0, n);
+            return crc.getValue();
+        } catch (Exception e) { return -1; }
+    }
+
+    private long crc32Uri(Uri uri) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return -1;
+            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) crc.update(buf, 0, n);
+            return crc.getValue();
+        } catch (Exception e) { return -1; }
+    }
+
+    private long querySize(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.SIZE);
+                if (idx >= 0 && !c.isNull(idx)) return c.getLong(idx);
+            }
+        } catch (Exception ignored) {}
+        if ("file".equals(uri.getScheme()) && uri.getPath() != null)
+            return new File(uri.getPath()).length();
+        return -1;
+    }
+
+    private void takePersistable(Uri uri) {
+        try {
+            getContentResolver().takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * Agrega una referencia ligera al archivo original. Devuelve 1 si es
+     * nueva/convertida, 0 si ya existía y -1 si no se pudo.
+     * Una copia interna solo se libera si tamaño y CRC coinciden con el
+     * original: nunca se borra un juego sin verificar su reemplazo.
+     */
+    private int addReference(String name, String kind, Uri source, String entry,
+                             long size, long crc, boolean overwriteExisting) {
+        String clean = new File(name).getName();
+        if (clean.isEmpty() || size > RomRef.MAX_ROM_BYTES) return -1;
+        RomRef ref = new RomRef(kind, source.toString(), entry, size, crc);
+        // Misma referencia ya en biblioteca (aunque tenga nombre (2)).
+        File[] all = romDir.listFiles();
+        if (all != null) for (File f : all) {
+            RomRef old = RomRef.read(f);
+            if (old != null && old.source.equals(ref.source)
+                    && old.entry.equals(ref.entry)) {
+                recordImport(f, true);
+                return 0;
+            }
+        }
+        File dst = new File(romDir, clean);
+        if (!dst.exists()) {
+            if (ref.writeTo(dst)) { recordImport(dst, false); return 1; }
+            return -1;
+        }
+        RomRef oldRef = RomRef.read(dst);
+        if (oldRef != null) {
+            boolean sameGame = size <= 0 || oldRef.size <= 0 || oldRef.size == size;
+            if (overwriteExisting || sameGame) {
+                // Actualizar origen (archivo movido/reagregado) sin duplicar.
+                if (ref.writeTo(dst)) { recordImport(dst, true); return 0; }
+                return -1;
+            }
+            return addReferenceUnique(clean, ref);
+        }
+        // Copia interna antigua: convertir solo con tamaño+CRC verificados.
+        if (size > 0 && dst.length() == size && crc >= 0 && crc32File(dst) == crc) {
+            long freed = dst.length();
+            if (ref.writeTo(dst)) {
+                lastConverted++;
+                lastFreedBytes += Math.max(0, freed - dst.length());
+                recordImport(dst, true);
+                return 1;
+            }
+            return -1;
+        }
+        // Otro juego con el mismo nombre: referencia con nombre (2), sin
+        // tocar la copia existente ni sus partidas.
+        return addReferenceUnique(clean, ref);
+    }
+
+    private int addReferenceUnique(String clean, RomRef ref) {
+        int dot = clean.lastIndexOf('.');
+        String base = dot > 0 ? clean.substring(0, dot) : clean;
+        String ext = dot > 0 ? clean.substring(dot) : "";
+        for (int i = 2; i < 100; i++) {
+            File alt = new File(romDir, base + " (" + i + ")" + ext);
+            if (!alt.exists()) {
+                if (ref.writeTo(alt)) { recordImport(alt, false); return 1; }
+                return -1;
+            }
+            RomRef old = RomRef.read(alt);
+            if (old != null && old.source.equals(ref.source)
+                    && old.entry.equals(ref.entry)) {
+                recordImport(alt, true);
+                return 0;
+            }
+        }
+        return -1;
+    }
+
     private void pickRoms() {
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         pick.setType("*/*");
         pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         pick.addCategory(Intent.CATEGORY_OPENABLE);
         startActivityForResult(pick, REQ_ROM);
     }
@@ -2407,7 +2617,10 @@ public class MainActivity extends Activity {
                 importExistingNames.clear();
                 recordingImport = true;
                 int ok = 0, bad = 0;
+                lastConverted = 0;
+                lastFreedBytes = 0;
                 for (Uri uri : uris) {
+                    takePersistable(uri);
                     String name = queryName(uri);
                     String low = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
                     if (low.endsWith(".zip") || low.endsWith(".7z") || low.endsWith(".rar")) {
@@ -2418,9 +2631,16 @@ public class MainActivity extends Activity {
                     if (!(low.endsWith(".gba") || low.endsWith(".gb") || low.endsWith(".gbc") || low.endsWith(".sgb"))) {
                         bad++; continue;
                     }
+                    long size = querySize(uri);
                     File dst = new File(romDir, new File(name).getName());
-                    boolean existed = dst.exists();
-                    if (copyUri(uri, dst)) { ok++; recordImport(dst, existed); } else bad++;
+                    long crc = dst.exists() && !RomRef.isRef(dst)
+                            && size > 0 && dst.length() == size ? crc32Uri(uri) : -1;
+                    int added = addReference(name, "raw", uri, "", size, crc, true);
+                    if (added >= 0) ok++;
+                    else if (!dst.exists() && copyUri(uri, dst)) {
+                        // Solo si Android no deja referencia persistente.
+                        ok++; recordImport(dst, false);
+                    } else bad++;
                 }
                 recordingImport = false;
                 int fbad = bad;
@@ -2667,9 +2887,12 @@ public class MainActivity extends Activity {
                     int n = extractArchiveRoms(doc, low, false);
                     if (n > 0) counts[0] += n; else counts[1]++;
                 } else if (isRomName(low)) {
-                    File dst = uniqueDst(name, size);
-                    if (dst == null) counts[1]++;
-                    else if (copyUri(doc, dst)) counts[0]++; else counts[1]++;
+                    // Referencia a la carpeta original: no copiar la ROM.
+                    File dst = new File(romDir, new File(name).getName());
+                    long crc = dst.exists() && !RomRef.isRef(dst)
+                            && size > 0 && dst.length() == size ? crc32Uri(doc) : -1;
+                    int added = addReference(name, "raw", doc, "", size, crc, false);
+                    if (added > 0) counts[0]++; else counts[1]++;
                 }
             }
         } catch (Exception e) {
@@ -2680,7 +2903,7 @@ public class MainActivity extends Activity {
     /**
      * Escaneo del sistema: memoria interna y SD completas (con «Acceso a
      * todos los archivos»). Encuentra ROMs en cualquier carpeta, no solo la
-     * última agregada; importa copias a la biblioteca sin tocar originales.
+     * última agregada; referencia los originales sin copiarlos ni tocarlos.
      */
     private int[] scanStorageRoots() {
         int[] counts = {0, 0};
@@ -2757,15 +2980,13 @@ public class MainActivity extends Activity {
                 if (n > 0) counts[0] += n; else counts[1]++;
             } else if (isRomName(low)) {
                 if (f.length() == 0 || f.length() > 64L * 1024 * 1024) { counts[1]++; continue; }
-                File dst = uniqueDst(name, f.length());
-                if (dst == null) counts[1]++;
-                else {
-                    boolean ok;
-                    try (InputStream in = new FileInputStream(f)) {
-                        ok = writeStreamAtomic(in, dst, 64L * 1024 * 1024);
-                    } catch (Exception e) { ok = false; }
-                    if (ok) counts[0]++; else counts[1]++;
-                }
+                // Referencia al archivo del teléfono/SD: no duplicar.
+                File dst = new File(romDir, name);
+                long crc = dst.exists() && !RomRef.isRef(dst)
+                        && dst.length() == f.length() ? crc32File(f) : -1;
+                int added = addReference(name, "raw", Uri.fromFile(f), "",
+                        f.length(), crc, false);
+                if (added > 0) counts[0]++; else counts[1]++;
             }
         }
     }
@@ -2791,17 +3012,22 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Importa ROMs desde ZIP, 7z o RAR (Commons Compress + Junrar, solo lectura). */
+    /**
+     * Referencia ROMs desde ZIP, 7z o RAR sin descomprimirlas a la biblioteca.
+     * ZIP se indexa por su directorio central (instantáneo); 7z/RAR usan un
+     * temporal del contenedor solo para listar y se borra al terminar.
+     */
     private int extractArchiveRoms(Uri uri, String lowName, boolean overwriteExisting) {
-        if (lowName.endsWith(".zip")) return extractZipRoms(uri, overwriteExisting);
+        if (lowName.endsWith(".zip")) return referenceZipRoms(uri, overwriteExisting);
+        String kind = lowName.endsWith(".7z") ? "7z" : "rar";
         File tmp = null;
         int count = 0;
         try {
-            tmp = File.createTempFile("orange-archive", lowName.endsWith(".7z") ? ".7z" : ".rar", getCacheDir());
+            tmp = File.createTempFile("orange-archive", "." + kind, getCacheDir());
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 if (in == null || !writeStreamAtomic(in, tmp, 256L * 1024 * 1024)) return 0;
             }
-            if (lowName.endsWith(".7z")) {
+            if ("7z".equals(kind)) {
                 try (org.apache.commons.compress.archivers.sevenz.SevenZFile seven =
                              new org.apache.commons.compress.archivers.sevenz.SevenZFile(tmp)) {
                     org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry entry;
@@ -2819,13 +3045,20 @@ public class MainActivity extends Activity {
                             applyArchiveCover(name, bos.toByteArray());
                             continue;
                         }
-                        if (!isRomName(low) || entry.getSize() > 64L * 1024 * 1024) continue;
+                        if (!isRomName(low) || entry.getSize() > RomRef.MAX_ROM_BYTES) continue;
+                        long crc = -1;
                         File dst = new File(romDir, name);
-                        boolean existed = dst.exists();
-                        if (existed && !overwriteExisting) { recordImport(dst, true); continue; }
-                        if (writeStreamAtomic(seven.getInputStream(entry), dst, 64L * 1024 * 1024)) {
-                            count++; recordImport(dst, existed);
+                        if (dst.exists() && !RomRef.isRef(dst)
+                                && dst.length() == entry.getSize()) {
+                            // Solo para verificar conversión: CRC en memoria.
+                            java.util.zip.CRC32 c = new java.util.zip.CRC32();
+                            byte[] buf = new byte[65536]; int n;
+                            InputStream in = seven.getInputStream(entry);
+                            while ((n = in.read(buf)) > 0) c.update(buf, 0, n);
+                            crc = c.getValue();
                         }
+                        if (addReference(name, kind, uri, entry.getName(),
+                                entry.getSize(), crc, overwriteExisting) > 0) count++;
                     }
                 }
             } else {
@@ -2841,19 +3074,20 @@ public class MainActivity extends Activity {
                             applyArchiveCover(name, bos.toByteArray());
                             continue;
                         }
-                        if (!isRomName(low) || header.getFullUnpackSize() > 64L * 1024 * 1024)
-                            continue;
+                        if (!isRomName(low)
+                                || header.getFullUnpackSize() > RomRef.MAX_ROM_BYTES) continue;
+                        long crc = -1;
                         File dst = new File(romDir, name);
-                        boolean existed = dst.exists();
-                        if (existed && !overwriteExisting) { recordImport(dst, true); continue; }
-                        File outTmp = new File(dst.getAbsolutePath() + ".tmp");
-                        try (FileOutputStream out = new FileOutputStream(outTmp)) {
-                            rar.extractFile(header, out);
-                            out.getFD().sync();
+                        if (dst.exists() && !RomRef.isRef(dst)
+                                && dst.length() == header.getFullUnpackSize()) {
+                            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                            rar.extractFile(header, bos);
+                            java.util.zip.CRC32 c = new java.util.zip.CRC32();
+                            c.update(bos.toByteArray());
+                            crc = c.getValue();
                         }
-                        if (outTmp.length() > 0 && outTmp.length() <= 64L * 1024 * 1024
-                                && outTmp.renameTo(dst)) { count++; recordImport(dst, existed); }
-                        else outTmp.delete();
+                        if (addReference(name, kind, uri, header.getFileName(),
+                                header.getFullUnpackSize(), crc, overwriteExisting) > 0) count++;
                     }
                 }
             }
@@ -2865,48 +3099,104 @@ public class MainActivity extends Activity {
         return count;
     }
 
-    private int extractZipRoms(Uri uri, boolean overwriteExisting) {
+    private int referenceZipRoms(Uri uri, boolean overwriteExisting) {
+        // Ruta rápida: directorio central, sin descomprimir ningún juego.
+        try {
+            java.util.List<ZipIndex.Entry> entries = null;
+            if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
+                try (java.io.RandomAccessFile raf =
+                             new java.io.RandomAccessFile(new File(uri.getPath()), "r")) {
+                    entries = ZipIndex.read(raf.getChannel());
+                }
+            } else {
+                android.os.ParcelFileDescriptor pfd =
+                        getContentResolver().openFileDescriptor(uri, "r");
+                if (pfd != null) {
+                    try (android.os.ParcelFileDescriptor closeMe = pfd;
+                         java.io.FileInputStream in =
+                                 new java.io.FileInputStream(pfd.getFileDescriptor())) {
+                        entries = ZipIndex.read(in.getChannel());
+                    }
+                }
+            }
+            if (entries != null) {
+                int count = 0;
+                boolean wantCover = false;
+                for (ZipIndex.Entry entry : entries) {
+                    String name = new File(entry.name).getName();
+                    String low = name.toLowerCase(java.util.Locale.ROOT);
+                    if (isCoverName(low)) { wantCover = true; continue; }
+                    if (!isRomName(low) || entry.size <= 0
+                            || entry.size > RomRef.MAX_ROM_BYTES) continue;
+                    if (addReference(name, "zip", uri, entry.name,
+                            entry.size, entry.crc, overwriteExisting) > 0) count++;
+                }
+                if (wantCover) extractZipCoversOnly(uri);
+                return count;
+            }
+        } catch (Exception ignored) {
+            // ZIP64/dañado/sin seek: respaldo por flujo, descartando bytes.
+        }
         int count = 0;
         try (InputStream raw = getContentResolver().openInputStream(uri);
              ZipInputStream zip = new ZipInputStream(raw)) {
-            ZipEntry entry; byte[] buf = new byte[65536];
+            ZipEntry entry;
+            byte[] buf = new byte[65536];
             while ((entry = zip.getNextEntry()) != null) {
                 String name = new File(entry.getName()).getName();
                 String low = name.toLowerCase(java.util.Locale.ROOT);
-                if (!entry.isDirectory() && (low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg"))) {
-                    // Portada automática dentro del ZIP: mismo nombre que la ROM.
-                    // Se lee la imagen una sola vez y solo se guarda si esa ROM
-                    // existe (antes podía crear portadas de ROMs inexistentes).
-                    String base = name.substring(0, name.lastIndexOf('.'));
+                if (!entry.isDirectory() && isCoverName(low)) {
                     java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                    byte[] ibuf = new byte[65536]; int in2;
-                    while ((in2 = zip.read(ibuf)) > 0 && bos.size() < 8 * 1024 * 1024)
-                        bos.write(ibuf, 0, in2);
-                    for (String ext : new String[]{".gba", ".gb", ".gbc", ".sgb"}) {
-                        File romGuess = new File(romDir, base + ext);
-                        if (romGuess.exists() && !coverFile(romGuess).exists()) {
-                            byte[] imgBytes = bos.toByteArray();
-                            Bitmap bmp = decodeScaledBytes(imgBytes, 400, 500);
-                            if (bmp != null) {
-                                writeCoverPng(romGuess, bmp);
-                                bmp.recycle();
-                            }
-                            break;
-                        }
-                    }
+                    int n;
+                    while ((n = zip.read(buf)) > 0 && bos.size() < 8 * 1024 * 1024)
+                        bos.write(buf, 0, n);
+                    applyArchiveCover(name, bos.toByteArray());
                     continue;
                 }
-                if (entry.isDirectory() || !(low.endsWith(".gba") || low.endsWith(".gb") ||
-                        low.endsWith(".gbc") || low.endsWith(".sgb"))) continue;
-                File dst = new File(romDir, name);
-                boolean existed = dst.exists();
-                if (existed && !overwriteExisting) { recordImport(dst, true); continue; }
-                if (writeStreamAtomic(zip, dst, 64L * 1024 * 1024)) {
-                    count++; recordImport(dst, existed);
+                if (entry.isDirectory() || !isRomName(low)) continue;
+                java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+                long total = 0;
+                int n;
+                while ((n = zip.read(buf)) > 0) {
+                    total += n;
+                    if (total > RomRef.MAX_ROM_BYTES) break;
+                    crc.update(buf, 0, n);
                 }
+                if (total <= 0 || total > RomRef.MAX_ROM_BYTES) continue;
+                if (addReference(name, "zip", uri, entry.getName(),
+                        total, crc.getValue(), overwriteExisting) > 0) count++;
             }
         } catch (Exception ignored) {}
         return count;
+    }
+
+    /** Portadas dentro del ZIP: solo imágenes pequeñas, nunca las ROMs. */
+    private void extractZipCoversOnly(Uri uri) {
+        try (InputStream raw = getContentResolver().openInputStream(uri);
+             ZipInputStream zip = new ZipInputStream(raw)) {
+            ZipEntry entry;
+            byte[] buf = new byte[65536];
+            while ((entry = zip.getNextEntry()) != null) {
+                String name = new File(entry.getName()).getName();
+                String low = name.toLowerCase(java.util.Locale.ROOT);
+                if (entry.isDirectory() || !isCoverName(low)) continue;
+                String base = name.substring(0, name.lastIndexOf('.'));
+                boolean needed = false;
+                for (String ext : new String[]{".gba", ".gb", ".gbc", ".sgb"}) {
+                    File romGuess = new File(romDir, base + ext);
+                    if (romGuess.exists() && !coverFile(romGuess).exists()) {
+                        needed = true;
+                        break;
+                    }
+                }
+                if (!needed) continue;
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                int n;
+                while ((n = zip.read(buf)) > 0 && bos.size() < 8 * 1024 * 1024)
+                    bos.write(buf, 0, n);
+                applyArchiveCover(name, bos.toByteArray());
+            }
+        } catch (Exception ignored) {}
     }
 
     private void addDirToZip(ZipOutputStream zip, File dir, String prefix) throws Exception {

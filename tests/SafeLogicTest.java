@@ -24,6 +24,7 @@ public final class SafeLogicTest {
         testSavBackup();
         testRomPresentation();
         testLibraryPolish();
+        testRomRefAndZipIndex();
         System.out.println("SafeLogicTest OK: " + checks + " comprobaciones");
     }
 
@@ -292,5 +293,43 @@ public final class SafeLogicTest {
         File[] children = file.listFiles();
         if (children != null) for (File child : children) deleteTree(child);
         file.delete();
+    }
+
+    private static void testRomRefAndZipIndex() throws Exception {
+        RomRef ref = new RomRef("zip", "content://docs/tree/primary%3AGames",
+                "Juegos/Pokémon Esmeralda [E].gba", 16777216L, 123456789L);
+        RomRef back = RomRef.parse(ref.encode());
+        check(back != null && "zip".equals(back.kind)
+                && back.source.equals(ref.source) && back.entry.equals(ref.entry)
+                && back.size == ref.size && back.crc == ref.crc,
+                "marcador referencia ZIP ida y vuelta");
+        check(RomRef.parse("esto no es un marcador") == null,
+                "ROM real no se confunde con referencia");
+        File dir = Files.createTempDirectory("orange-ref").toFile();
+        File marker = new File(dir, "Juego.gba");
+        check(ref.writeTo(marker) && marker.length() < 1024
+                && RomRef.isRef(marker) && RomRef.displaySize(marker) == ref.size,
+                "marcador ligero con tamaño real");
+        // ZIP real: índice central sin descomprimir.
+        File zipFile = new File(dir, "juegos.zip");
+        byte[] rom = new byte[4096];
+        Arrays.fill(rom, (byte) 7);
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(
+                new java.io.FileOutputStream(zipFile))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("Juegos/Juego [E].gba"));
+            zip.write(rom);
+            zip.closeEntry();
+            zip.putNextEntry(new java.util.zip.ZipEntry("leeme.txt"));
+            zip.write(1);
+            zip.closeEntry();
+        }
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(zipFile, "r")) {
+            java.util.List<ZipIndex.Entry> entries = ZipIndex.read(raf.getChannel());
+            check(entries.size() == 2
+                    && entries.get(0).name.endsWith("Juego [E].gba")
+                    && entries.get(0).size == rom.length
+                    && entries.get(0).crc == crc(rom),
+                    "índice ZIP central nombre/tamaño/CRC");
+        }
     }
 }
