@@ -127,6 +127,12 @@ public class EmulatorActivity extends Activity {
                 }
             };
     private Presentation tvPresentation;
+    // v1.42: un solo menú ☰ a la vez (doble toque no apila dos) y
+    // pausa previa a Editar controles para restaurarla al terminar.
+    private AlertDialog menuDialog;
+    private boolean pausedBeforeEdit = false;
+    // v1.42: insets seguros para limitar los controles táctiles.
+    private volatile int safeLeft, safeTop, safeRight, safeBottom;
     private ImageView tvScreen;
     private long lastTvMs = 0;
     private android.media.AudioRecord micRecord;
@@ -339,18 +345,23 @@ public class EmulatorActivity extends Activity {
     private void applySafeInsets(FrameLayout root, LinearLayout top,
                                  FrameLayout.LayoutParams fpsLp) {
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            int l, t, r;
+            int l, t, r, b;
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(
                         android.view.WindowInsets.Type.systemBars()
                                 | android.view.WindowInsets.Type.displayCutout());
-                l = bars.left; t = bars.top; r = bars.right;
+                l = bars.left; t = bars.top; r = bars.right; b = bars.bottom;
             } else {
                 l = insets.getSystemWindowInsetLeft();
                 t = insets.getSystemWindowInsetTop();
                 r = insets.getSystemWindowInsetRight();
+                b = insets.getSystemWindowInsetBottom();
             }
+            safeLeft = l; safeTop = t; safeRight = r; safeBottom = b;
             top.setPadding(dp(8) + l, dp(8) + t, dp(8) + r, 0);
+            // v1.42: SELECT/START y demás controles quedan fuera de la
+            // barra de navegación y del notch, también los movidos a mano.
+            if (controls != null) { controls.clampAll(); controls.invalidate(); }
             fpsLp.leftMargin = dp(8) + l;
             fpsLp.topMargin = dp(8) + t;
             if (fpsView != null) fpsView.setLayoutParams(fpsLp);
@@ -1579,6 +1590,7 @@ public class EmulatorActivity extends Activity {
                 .setItems(opts, (d, w) -> {
                     switch (w) {
                         case 0:
+                            pausedBeforeEdit = wasPaused;
                             if (controls != null) controls.setEditMode(true);
                             toast("Toca un botón para ocultarlo/mostrarlo · arrastra para mover · pellizca para su tamaño · ☰ para terminar");
                             paused = true;
@@ -1752,6 +1764,7 @@ public class EmulatorActivity extends Activity {
     }
 
     private void showMenu() {
+        if (menuDialog != null && menuDialog.isShowing()) return;
         boolean wasPaused = paused;
         paused = true;
         if (controls != null) controls.releaseAll(); // abrir menú con un dedo en un botón no lo deja pegado
@@ -1792,7 +1805,7 @@ public class EmulatorActivity extends Activity {
                 "🔎 OCR interno de pantalla (ML Kit)",
                 "🏆 RetroAchievements de este juego",
                 "🚪 Salir (guarda partida y estado)"};
-        new AlertDialog.Builder(this)
+        menuDialog = new AlertDialog.Builder(this)
                 .setTitle(RomPresentation.displayName(romFile))
                 .setItems(opts, (d, w) -> {
                     switch (w) {
@@ -1823,7 +1836,10 @@ public class EmulatorActivity extends Activity {
                             if (controls != null && controls.editMode) {
                                 controls.setEditMode(false);
                                 toast("Botones guardados");
-                                paused = wasPaused;
+                                // v1.42: volver a como estaba antes de
+                                // editar (antes quedaba pausado siempre).
+                                paused = pausedBeforeEdit;
+                                updateTopButtons();
                             } else {
                                 showControlsDialog(wasPaused);
                             }
@@ -1979,7 +1995,9 @@ public class EmulatorActivity extends Activity {
                     }
                 })
                 .setOnCancelListener(d -> paused = wasPaused)
-                .show();
+                .create();
+        menuDialog.setOnDismissListener(d -> menuDialog = null);
+        menuDialog.show();
     }
 
     private volatile boolean luaStop = false;
@@ -2341,7 +2359,8 @@ public class EmulatorActivity extends Activity {
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && controls != null && controls.editMode) {
             controls.setEditMode(false);
-            paused = false;
+            paused = pausedBeforeEdit;
+            updateTopButtons();
             toast("Botones guardados");
             return true;
         }
@@ -2605,15 +2624,17 @@ public class EmulatorActivity extends Activity {
             int w = getWidth();
             if (w <= 0) return cx;
             float hw = halfW(b) + dp(3);
-            if (hw * 2 >= w) return w / 2f;
-            return Math.max(hw, Math.min(w - hw, cx));
+            float lo = safeLeft + hw, hi = w - safeRight - hw;
+            if (hi <= lo) return w / 2f;
+            return Math.max(lo, Math.min(hi, cx));
         }
         private float clampCenterY(Btn b, float cy) {
             int h = getHeight();
             if (h <= 0) return cy;
             float hh = halfH(b) + dp(3);
-            if (hh * 2 >= h) return h / 2f;
-            return Math.max(hh, Math.min(h - hh, cy));
+            float lo = safeTop + hh, hi = h - safeBottom - hh;
+            if (hi <= lo) return h / 2f;
+            return Math.max(lo, Math.min(hi, cy));
         }
         private void clampBtn(Btn b) {
             if (getWidth() > 0) b.fx = clampCenterX(b, b.fx * getWidth()) / getWidth();

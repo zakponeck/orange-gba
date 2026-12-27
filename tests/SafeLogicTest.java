@@ -28,6 +28,7 @@ public final class SafeLogicTest {
         testAnalog();
         testHiddenControls();
         testPresentationSize();
+        testTapGate();
         System.out.println("SafeLogicTest OK: " + checks + " comprobaciones");
     }
 
@@ -352,6 +353,18 @@ public final class SafeLogicTest {
                     && entries.get(0).crc == crc(rom),
                     "índice ZIP central nombre/tamaño/CRC");
         }
+    }
+
+    private static void testTapGate() {
+        TapGate gate = new TapGate();
+        check(gate.tryAcquire("play", 1000, 1500), "primer toque pasa");
+        check(!gate.tryAcquire("play", 1100, 1500), "doble toque bloqueado");
+        check(gate.tryAcquire("menu", 1100, 700), "otra clave no bloqueada");
+        check(!gate.tryAcquire("play", 2499, 1500), "dentro de ventana bloqueado");
+        check(gate.tryAcquire("play", 2500, 1500), "tras ventana pasa");
+        gate.reset("play");
+        check(gate.tryAcquire("play", 2600, 1500), "reset libera la clave");
+        check(gate.tryAcquire(null, 2600, 700), "clave nula no bloquea");
     }
 
     private static void testPresentationSize() {

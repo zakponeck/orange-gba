@@ -50,6 +50,7 @@ import java.util.Map;
  * Núcleo mGBA de Jeffrey Pfau (endrift) y colaboradores, MPL-2.0.
  */
 public class NetLinkActivity extends Activity {
+    private final TapGate tapGate = new TapGate(); // v1.42 anti doble-toque
     private static final int TCP_PORT = 47620;
     private static final int UDP_PORT = 47622;
     private static final int MAGIC = 0x4F47424E; // "OGBN"
@@ -842,6 +843,7 @@ public class NetLinkActivity extends Activity {
     }
 
     private void showMenu() {
+        if (!tapGate.tryAcquire("menu", android.os.SystemClock.elapsedRealtime(), 700)) return;
         new AlertDialog.Builder(this)
                 .setTitle("Link internet " + players + " jugadores 🌐")
                 .setItems(new String[]{
@@ -985,7 +987,7 @@ public class NetLinkActivity extends Activity {
             MultiplayerNative.setNetplay(false);
         });
         nativeExec.shutdown();
-        RomLoader.cleanupTemps(this);
+        RomLoader.releaseTemps(this);
         super.onDestroy();
     }
 

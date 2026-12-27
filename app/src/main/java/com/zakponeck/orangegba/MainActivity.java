@@ -99,6 +99,12 @@ public class MainActivity extends Activity {
     /** ROM recién importada a resaltar/desplazar (nombre de archivo). */
     private String highlightRom = "";
     private View drawerView, drawerScrim;
+    // v1.42: guarda anti doble-toque (jugar, selectores y menús).
+    private final TapGate tapGate = new TapGate();
+    private boolean gate(String key, long windowMs) {
+        return tapGate.tryAcquire(key,
+                android.os.SystemClock.elapsedRealtime(), windowMs);
+    }
     private boolean drawerOpen = false;
     /** Drawer perezoso: no se construye (30+ botones) hasta abrirlo por 1ª vez. */
     private android.widget.FrameLayout frameRoot;
@@ -367,6 +373,7 @@ public class MainActivity extends Activity {
 
     /** Limpieza visible: temporales + convertir copias a referencias. */
     private void showFreeSpace() {
+        if (!gate("free-space", 700)) return;
         long internal = 0, referenced = 0;
         int copies = 0, refs = 0;
         File[] files = romDir.listFiles();
@@ -425,12 +432,14 @@ public class MainActivity extends Activity {
     }
 
     private void pickRomFolder() {
+        if (!gate("pick-folder", 900)) return;
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         startActivityForResult(pick, REQ_FOLDER);
     }
 
     @Override protected void onResume() {
         super.onResume();
+        tapGate.reset("play");
         // Nube automática WebDAV (si Brandon la activó, máx. 1 vez/hora):
         // sin activarla no se crea ni el hilo en cada regreso a la biblioteca.
         if (prefs.texto("cloudAuto", "0").equals("1")
@@ -781,23 +790,30 @@ public class MainActivity extends Activity {
 
     private void openDrawer() {
         if (drawerOpen || frameRoot == null) return;
-        if (drawerView == null) {
-            drawerView = buildDrawer();
-            int drawerWidth = Math.min(dp(260),
-                    (int) (getResources().getDisplayMetrics().widthPixels * 0.74f));
-            drawerLp = new android.widget.FrameLayout.LayoutParams(drawerWidth,
-                    ViewGroup.LayoutParams.MATCH_PARENT);
-            drawerLp.gravity = Gravity.START;
-            drawerLp.topMargin = dp(8) + insetT;
-            drawerLp.bottomMargin = dp(8) + insetB;
-            drawerLp.leftMargin = dp(8) + insetL;
-            drawerView.setLayoutParams(drawerLp);
-            drawerView.setTranslationX(-drawerWidth - dp(24));
-            drawerView.setVisibility(View.GONE);
-            drawerView.setElevation(dp(16));
-            frameRoot.addView(drawerView);
+        // v1.42: reconstruir al abrir: reciente, filtro elegido,
+        // carpetas, colección/etiqueta/orden/sistema ya no quedan
+        // viejos tras jugar o importar (antes se construía una vez).
+        if (drawerView != null) {
+            drawerView.animate().cancel();
+            frameRoot.removeView(drawerView);
+            drawerView = null;
         }
+        drawerView = buildDrawer();
+        int drawerWidth = Math.min(dp(260),
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.74f));
+        drawerLp = new android.widget.FrameLayout.LayoutParams(drawerWidth,
+                ViewGroup.LayoutParams.MATCH_PARENT);
+        drawerLp.gravity = Gravity.START;
+        drawerLp.topMargin = dp(8) + insetT;
+        drawerLp.bottomMargin = dp(8) + insetB;
+        drawerLp.leftMargin = dp(8) + insetL;
+        drawerView.setLayoutParams(drawerLp);
+        drawerView.setTranslationX(-drawerWidth - dp(24));
+        drawerView.setVisibility(View.GONE);
+        drawerView.setElevation(dp(16));
+        frameRoot.addView(drawerView);
         drawerOpen = true;
+        drawerScrim.animate().cancel();
         drawerScrim.setVisibility(View.VISIBLE);
         drawerScrim.setAlpha(0f);
         drawerScrim.animate().alpha(1f).setDuration(200).start();
@@ -808,6 +824,8 @@ public class MainActivity extends Activity {
     private void closeDrawer(boolean animate) {
         if (drawerView == null || !drawerOpen) return;
         drawerOpen = false;
+        drawerView.animate().cancel();
+        drawerScrim.animate().cancel();
         float hidden = -drawerView.getWidth() - dp(24);
         if (animate) {
             drawerScrim.animate().alpha(0f).setDuration(200)
@@ -890,6 +908,7 @@ public class MainActivity extends Activity {
     }
 
     private void showMultiplayerMenu() {
+        if (!gate("multiplayer-menu", 700)) return;
         new AlertDialog.Builder(this)
                 .setTitle("🔗 Multijugador")
                 .setItems(new String[]{"📱 Mismo teléfono · 2 jugadores",
@@ -1295,7 +1314,7 @@ public class MainActivity extends Activity {
     /** Versión real instalada (nunca queda vieja en los créditos). */
     private String appVersion() {
         try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (Exception e) { return "1.37"; }
+        catch (Exception e) { return ""; }
     }
 
     @Override protected void onDestroy() {
@@ -2034,6 +2053,8 @@ public class MainActivity extends Activity {
                 .show();
     }
     private void play(File rom) {
+        // v1.42: doble toque en una tarjeta abría dos emuladores.
+        if (rom == null || !gate("play", 1500)) return;
         long today = Compat.epochDay();
         java.util.Set<Long> days = SafeLogic.parseDays(prefs.texto("diasJugados", ""));
         days.add(today);
@@ -2067,6 +2088,7 @@ public class MainActivity extends Activity {
     }
 
     private void romMenu(File rom) {
+        if (rom == null || !gate("rom-menu:" + rom.getName(), 700)) return;
         String[] opts = {"▶ Jugar", prefs.favorito(rom.getName()) ? "☆ Quitar favorito" : "★ Marcar favorito",
                 "🖼 Cambiar carátula", "↺ Quitar carátula", "🗂 Colección",
                 "💾 Exportar partida (.sav)", "📂 Importar partida (.sav)",
@@ -2204,6 +2226,7 @@ public class MainActivity extends Activity {
 
     /** Estadísticas: biblioteca, sistemas, tiempo, racha y más jugados. */
     private void showStats() {
+        if (!gate("stats", 700)) return;
         File[] files = romDir.listFiles();
         java.util.List<File> games = new ArrayList<>();
         long totalSecs = 0;
@@ -2358,6 +2381,7 @@ public class MainActivity extends Activity {
     }
 
     private void showAchievements() {
+        if (!gate("achievements", 700)) return;
         File[] files = romDir.listFiles((d, n) -> {
             String s = n.toLowerCase(java.util.Locale.ROOT);
             return s.endsWith(".gba") || s.endsWith(".gb") || s.endsWith(".gbc") || s.endsWith(".sgb");
@@ -2605,6 +2629,7 @@ public class MainActivity extends Activity {
     }
 
     private void pickRoms() {
+        if (!gate("pick-roms", 900)) return;
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         pick.setType("*/*");
         pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
@@ -3451,6 +3476,7 @@ public class MainActivity extends Activity {
     }
 
     private void showSettings() {
+        if (!gate("settings", 700)) return;
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(fondo());
         LinearLayout box = new LinearLayout(this);

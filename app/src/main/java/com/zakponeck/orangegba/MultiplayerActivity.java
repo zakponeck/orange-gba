@@ -34,6 +34,7 @@ import java.util.Map;
  * Jugador 1 usa su guardado normal; jugador 2, uno separado (.p2.sav).
  */
 public class MultiplayerActivity extends Activity {
+    private final TapGate tapGate = new TapGate(); // v1.42 anti doble-toque
     private final ImageView[] screens = new ImageView[4];
     private final Bitmap[] bitmaps = new Bitmap[4];
     private final ByteBuffer[] buffers = new ByteBuffer[4];
@@ -435,6 +436,7 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
     }
 
     private void showMenu() {
+        if (!tapGate.tryAcquire("menu", android.os.SystemClock.elapsedRealtime(), 700)) return;
         boolean wasPaused = paused;
         setPausedUi(true);
         String extra = mode == 1 ? "🖨 Printer: terminar impresión"
@@ -616,7 +618,7 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
         joinQuietly(audioThread);
         if (wasRunning) nativeExec.execute(MultiplayerNative::unload);
         nativeExec.shutdown();
-        RomLoader.cleanupTemps(this);
+        RomLoader.releaseTemps(this);
         super.onDestroy();
     }
 

@@ -41,6 +41,7 @@ if [ -f tests/SafeLogicTest.java ]; then
     app/src/main/java/com/zakponeck/orangegba/RomPresentation.java \
     app/src/main/java/com/zakponeck/orangegba/RomRef.java \
     app/src/main/java/com/zakponeck/orangegba/ZipIndex.java \
+    app/src/main/java/com/zakponeck/orangegba/TapGate.java \
     tests/SafeLogicTest.java
   java -cp "$TEST_OUT" com.zakponeck.orangegba.SafeLogicTest
   rm -rf "$TEST_OUT"

@@ -19,6 +19,10 @@ import java.util.zip.ZipInputStream;
  * extrae el juego elegido a memoria; se borra al terminar.
  */
 final class RomLoader {
+    // v1.42: temporal multijugador en uso: Liberar espacio y el
+    // arranque de la biblioteca no lo borran bajo el núcleo.
+    private static volatile boolean romTempInUse = false;
+
     private RomLoader() {}
 
     static byte[] load(Context ctx, File rom) throws Exception {
@@ -155,12 +159,29 @@ final class RomLoader {
         File dir = new File(ctx.getCacheDir(), "romtemp");
         dir.mkdirs();
         File dst = new File(dir, rom.getName());
-        byte[] data = load(ctx, rom);
-        try (FileOutputStream out = new FileOutputStream(dst)) {
-            out.write(data);
-            out.getFD().sync();
+        // v1.42: escritura atómica (temporal + rename): un corte a
+        // mitad no deja una ROM truncada con el nombre bueno.
+        File tmp = new File(dir, rom.getName() + ".tmp-" + System.nanoTime());
+        try {
+            byte[] data = load(ctx, rom);
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(data);
+                out.getFD().sync();
+            }
+            if (!tmp.renameTo(dst))
+                throw new Exception("no se pudo preparar el juego en caché");
+            romTempInUse = true;
+            return dst;
+        } catch (Exception e) {
+            tmp.delete();
+            throw e;
         }
-        return dst;
+    }
+
+    /** Al salir del multijugador: borra el temporal y suelta la guarda. */
+    static long releaseTemps(Context ctx) {
+        romTempInUse = false;
+        return cleanupTemps(ctx);
     }
 
     static long cleanupTemps(Context ctx) {
@@ -169,7 +190,9 @@ final class RomLoader {
         File[] files = cache == null ? null : cache.listFiles();
         if (files != null) for (File f : files) {
             String n = f.getName();
-            if (f.isDirectory() && n.equals("romtemp")) freed += deleteRec(f);
+            if (f.isDirectory() && n.equals("romtemp")) {
+                if (!romTempInUse) freed += deleteRec(f);
+            }
             else if (n.startsWith("orange-archive")) {
                 long len = f.length();
                 if (f.delete()) freed += len;

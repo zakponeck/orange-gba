@@ -23,6 +23,14 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.42 (pulido: doble toque, insets y drawer)
+
+- **Sin menús dobles**: doble toque rápido ya no abre dos veces el menú ☰ del juego, los menús de multijugador local/WiFi/internet, Ajustes, Liberar espacio, Estadísticas, Logros, Multijugador ni el menú de un juego; tampoco abre dos selectores de ROM/carpeta ni **dos emuladores** al tocar dos veces una tarjeta.
+- **Controles fuera de las barras del sistema**: SELECT/START y cualquier botón movido a mano quedan dentro del área segura (barra de navegación por botones/gestos y notch), en vertical y horizontal.
+- **Editar controles restaura la pausa**: al terminar con ☰ o con Atrás, el juego vuelve a como estaba antes de editar (antes quedaba pausado por el menú o se despausaba siempre con Atrás).
+- **Barra lateral siempre al día**: al abrir ☰ se reconstruye con el juego reciente, filtro, carpetas, colección/etiqueta/orden/sistema actuales (antes quedaban los de la primera apertura).
+- **ZIP sin duplicar más seguro**: el temporal multijugador se escribe atómico y Liberar espacio/el arranque ya no lo borran mientras se usa; se borra al salir del multijugador. Sin juegos ni BIOS, créditos zakponeck + vargvikernes05@gmail.com, núcleo mGBA MPL-2.0. Misma firma, instala encima. Compilado/publicado no es probado en teléfono.
+
 ## Novedades 1.41 (resolución de presentación)
 
 - **🖥 Resolución de presentación** en Ajustes → 📺 Pantalla y en ☰ del juego: **Original · píxel perfecto (sin suavizar)**, **480p suave**, **720p suave** y **1080p suave** (bilineal), guardada y aplicada al juego al momento, también en pausa.

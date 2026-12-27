@@ -61,6 +61,7 @@ import java.util.UUID;
  * Núcleo mGBA de Jeffrey Pfau (endrift) y colaboradores, MPL-2.0.
  */
 public class WifiActivity extends Activity {
+    private final TapGate tapGate = new TapGate(); // v1.42 anti doble-toque
     private static final int TCP_PORT = 47620;
     private static final int DISCOVERY_PORT = 47621;
     private static final int UDP_PORT = 47622;
@@ -985,6 +986,7 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
     }
 
     private void showMenu() {
+        if (!tapGate.tryAcquire("menu", android.os.SystemClock.elapsedRealtime(), 700)) return;
         new AlertDialog.Builder(this)
                 .setTitle(bluetooth ? "Multijugador Bluetooth 🔵" : "Multijugador WiFi 📶")
                 .setItems(new String[]{
@@ -1132,7 +1134,7 @@ audio = Compat.audioTrack(rate, Math.max(min, rate / 5), false);
         });
         else MultiplayerNative.setNetplay(false);
         nativeExec.shutdown();
-        RomLoader.cleanupTemps(this);
+        RomLoader.releaseTemps(this);
         super.onDestroy();
     }
 
