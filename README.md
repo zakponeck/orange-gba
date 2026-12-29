@@ -23,6 +23,11 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.43 (leer ROM desde su archivo original)
+
+- **Cristales y descargas «(1)» ya abren**: las referencias `file://` del escaneo se leen directo por ruta; si Android bloquea una descarga de otra app, se rescata la misma ROM por variantes de nombre y MediaStore, y si aún así no se puede, al tocar Jugar Orange ofrece **elegir el archivo** con el selector del sistema y guarda ese permiso (partida/estados intactos).
+- **Escaneo honesto**: ya no crea referencias a ROMs visibles pero ilegibles; avisa conceder «Acceso a todos los archivos» o agregarlas con el selector. Misma firma, instala encima. Compilado/publicado no es probado en teléfono.
+
 ## Novedades 1.42 (pulido: doble toque, insets y drawer)
 
 - **Sin menús dobles**: doble toque rápido ya no abre dos veces el menú ☰ del juego, los menús de multijugador local/WiFi/internet, Ajustes, Liberar espacio, Estadísticas, Logros, Multijugador ni el menú de un juego; tampoco abre dos selectores de ROM/carpeta ni **dos emuladores** al tocar dos veces una tarjeta.

@@ -48,12 +48,13 @@ import java.util.Comparator;
 import java.util.List;
 
 public class MainActivity extends Activity {
-    private static final int REQ_ROM = 1, REQ_COVER = 2, REQ_BACKUP_OUT = 3, REQ_BACKUP_IN = 4, REQ_FOLDER = 5, REQ_SAV_OUT = 6, REQ_SAV_IN = 7, REQ_BIOS = 8;
+    private static final int REQ_ROM = 1, REQ_COVER = 2, REQ_BACKUP_OUT = 3, REQ_BACKUP_IN = 4, REQ_FOLDER = 5, REQ_SAV_OUT = 6, REQ_SAV_IN = 7, REQ_BIOS = 8, REQ_RELINK = 9;
     private Prefs prefs;
     private File romDir, coverDir;
     private List<File> roms = new ArrayList<>();
     private File coverTarget;
     private File savTarget;
+    private File relinkTarget;
     private String biosTargetName = "gba_bios.bin";
     private int biosTargetSize = 16384;
     private GridView grid;
@@ -2055,6 +2056,44 @@ public class MainActivity extends Activity {
     private void play(File rom) {
         // v1.42: doble toque en una tarjeta abría dos emuladores.
         if (rom == null || !gate("play", 1500)) return;
+        // v1.43: si Android no deja leer el original (descarga de otra
+        // app vista por el escaneo), ofrecer re-vincularlo con el
+        // selector del sistema en vez de fallar dentro del emulador.
+        if (RomRef.isRef(rom)) {
+            new Thread(() -> {
+                boolean ok = RomLoader.probe(this, rom);
+                if (ok) postUi(() -> playNow(rom));
+                else postUi(() -> showRelink(rom));
+            }).start();
+            return;
+        }
+        playNow(rom);
+    }
+
+    private void showRelink(File rom) {
+        new AlertDialog.Builder(this)
+                .setTitle("📂 No se puede leer el archivo original")
+                .setMessage("Android no deja abrir «" + rom.getName()
+                        + "» desde su carpeta (suele pasar con descargas "
+                        + "de otra app). Elige el mismo archivo con el "
+                        + "selector y Orange GBA guardará ese permiso; "
+                        + "tu partida y estados no se tocan.")
+                .setPositiveButton("Elegir el archivo", (d, w) -> {
+                    relinkTarget = rom;
+                    Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    pick.setType("*/*");
+                    pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    pick.addCategory(Intent.CATEGORY_OPENABLE);
+                    startActivityForResult(pick, REQ_RELINK);
+                })
+                .setNeutralButton("Acceso a todos los archivos",
+                        (d, w) -> requestSystemScan())
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void playNow(File rom) {
         long today = Compat.epochDay();
         java.util.Set<Long> days = SafeLogic.parseDays(prefs.texto("diasJugados", ""));
         days.add(today);
@@ -2682,6 +2721,30 @@ public class MainActivity extends Activity {
                 int fbad = bad;
                 runOnUiThread(() -> showImportedRoms(fbad));
             }).start();
+        } else if (req == REQ_RELINK && data.getData() != null
+                && relinkTarget != null) {
+            Uri uri = data.getData();
+            File target = relinkTarget;
+            relinkTarget = null;
+            takePersistable(uri);
+            new Thread(() -> {
+                RomRef old = RomRef.read(target);
+                boolean ok = false;
+                if (old != null) {
+                    long size = "raw".equals(old.kind) ? querySize(uri) : old.size;
+                    if (size <= 0) size = old.size;
+                    ok = new RomRef(old.kind, uri.toString(), old.entry,
+                            size, old.crc).writeTo(target)
+                            && RomLoader.probe(this, target);
+                }
+                boolean done = ok;
+                postUi(() -> {
+                    if (done) playNow(target);
+                    else Toast.makeText(this,
+                            "Ese archivo tampoco se pudo leer; elige la ROM/ZIP original",
+                            Toast.LENGTH_LONG).show();
+                });
+            }).start();
         } else if (req == REQ_FOLDER && data.getData() != null) {
             Uri tree = data.getData();
             boolean persisted = false;
@@ -3016,6 +3079,20 @@ public class MainActivity extends Activity {
                 if (n > 0) counts[0] += n; else counts[1]++;
             } else if (isRomName(low)) {
                 if (f.length() == 0 || f.length() > 64L * 1024 * 1024) { counts[1]++; continue; }
+                // v1.43: no crear referencias que Android no deja abrir
+                // (descargas de otra app visibles pero ilegibles).
+                boolean readable;
+                try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+                    readable = in.read() >= 0;
+                } catch (Exception e) { readable = false; }
+                if (!readable) {
+                    counts[1]++;
+                    if (lastScanError.isEmpty()) lastScanError =
+                            "Alguna ROM se ve pero Android no deja abrirla "
+                            + "(descarga de otra app): concéde «Acceso a "
+                            + "todos los archivos» o agrégala con el selector.";
+                    continue;
+                }
                 // Referencia al archivo del teléfono/SD: no duplicar.
                 File dst = new File(romDir, name);
                 long crc = dst.exists() && !RomRef.isRef(dst)
