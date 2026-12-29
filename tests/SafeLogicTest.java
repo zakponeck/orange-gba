@@ -265,6 +265,20 @@ public final class SafeLogicTest {
                 "colección cuenta como filtro");
         check(SafeLogic.hasActiveLibraryFilters("", 0, "", "", "rpg"),
                 "etiqueta cuenta como filtro");
+        // v1.45 vistas: Más jugados ya no incluye nunca jugados.
+        check(SafeLogic.libraryViewMatches(0, false, 0, 0, 0, false), "Todos incluye sin jugar");
+        check(SafeLogic.libraryViewMatches(1, true, 0, 0, 0, false), "Favoritos incluye favorito");
+        check(!SafeLogic.libraryViewMatches(1, false, 9, 9, 9, true), "Favoritos excluye no favorito");
+        check(SafeLogic.libraryViewMatches(2, false, 0, 0, 123, false), "Recientes con fecha");
+        check(!SafeLogic.libraryViewMatches(2, false, 3, 60, 0, false), "Recientes sin fecha fuera");
+        check(!SafeLogic.libraryViewMatches(3, false, 0, 0, 0, false), "Más jugados excluye nunca jugado");
+        check(SafeLogic.libraryViewMatches(3, false, 1, 0, 0, false), "Más jugados por veces");
+        check(SafeLogic.libraryViewMatches(3, false, 0, 30, 0, false), "Más jugados por tiempo");
+        check(SafeLogic.libraryViewMatches(4, false, 0, 0, 0, false), "Sin jugar incluye nuevo");
+        check(!SafeLogic.libraryViewMatches(4, false, 0, 0, 123, false), "Sin jugar excluye jugado");
+        check(SafeLogic.libraryViewMatches(5, false, 0, 0, 0, true), "Con partida incluye .sav");
+        check(!SafeLogic.libraryViewMatches(5, false, 9, 9, 9, false), "Con partida excluye sin .sav");
+        check(SafeLogic.libraryViewMatches(99, false, 0, 0, 0, false), "vista desconocida no esconde");
         check(SafeLogic.randomIndex(0, 123L) == -1, "azar sin juegos");
         check(SafeLogic.randomIndex(-3, 123L) == -1, "azar tamaño inválido");
         check(SafeLogic.randomIndex(196, 0L) == 0, "azar primer juego");

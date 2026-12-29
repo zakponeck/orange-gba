@@ -41,7 +41,7 @@ public class Prefs {
     public static final String[] IDLE_ETIQUETA = {"Equilibrado (recomendado)", "Más velocidad (detecta bucles)", "Máxima compatibilidad"};
     public static final String[] SOLAR = {"sensor", "0", "2", "4", "6", "8", "10"};
     public static final String[] SOLAR_ETIQUETA = {"Sensor de luz del teléfono", "0 · oscuro", "2", "4", "6", "8", "10 · sol fuerte"};
-    public static final String[] BIBLIOTECA = {"Todos", "Favoritos", "Recientes", "Más jugados"};
+    public static final String[] BIBLIOTECA = {"Todos", "Favoritos", "Recientes", "Más jugados", "Sin jugar", "Con partida"};
     public static final String[] MARCOS = {"Sin relleno", "Ambiental del juego", "Consola clásica", "Neón oscuro", "Retro gris", "Degradado naranja", "Degradado azul", "Arcoíris suave", "3D cristal"};
     public static final String[] TAMANOS_BOTONES = {"Chico", "Mediano", "Grande", "Muy grande"};
     public static final int[] TAMANO_BOTONES_VALOR = {80, 100, 125, 150};

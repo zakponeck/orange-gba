@@ -23,6 +23,13 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.45 (vistas Sin jugar y Con partida)
+
+- **🆕 Sin jugar** y **💾 Con partida** en la fila de filtros de la biblioteca y en ☰ → BIBLIOTECA: encuentra de un toque los juegos que aún no pruebas entre tus 196, o solo los que ya tienen partida `.sav` guardada.
+- **🔥 Más jugados corregido**: antes mostraba también los nunca jugados (solo ordenaba); ahora filtra solo juegos jugados de verdad (veces, tiempo o fecha registrada).
+- El subtítulo nombra la vista activa (p. ej. «196 juegos · Sin jugar · mostrando …») y cada vista vacía explica cómo salir; 🎲 azar y búsqueda siguen trabajando sobre la vista actual. La comprobación de `.sav` solo se hace en «Con partida», sin tocar disco en las demás vistas.
+- Pruebas JVM nuevas para las 6 vistas. Sin juegos ni BIOS, créditos zakponeck + vargvikernes05@gmail.com, núcleo mGBA MPL-2.0. Misma firma, instala encima. Compilado/publicado no es probado en teléfono.
+
 ## Novedades 1.44 (controles horizontales sin encimarse)
 
 - **Horizontal corregido**: los radios ahora se escalan según el panel lateral (~20% del ancho) y el alto de pantalla, en vez de fijos de 30-38dp. La cruceta ya no se encima, A/B y L/R/A+B caben en su panel y SELECT/START quedan totalmente dentro, con margen abajo.

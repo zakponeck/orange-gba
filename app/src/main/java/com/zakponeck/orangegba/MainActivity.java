@@ -583,7 +583,9 @@ public class MainActivity extends Activity {
                 homeChip("🎮 Todos", bib == 0, v -> { prefs.set("biblioteca", 0); buildUi(); }),
                 homeChip("🕘 Recientes", bib == 2, v -> { prefs.set("biblioteca", 2); buildUi(); }),
                 homeChip("★ Favoritos", bib == 1, v -> { prefs.set("biblioteca", 1); buildUi(); }),
-                homeChip("🔥 Más jugados", bib == 3, v -> { prefs.set("biblioteca", 3); buildUi(); })};
+                homeChip("🔥 Más jugados", bib == 3, v -> { prefs.set("biblioteca", 3); buildUi(); }),
+                homeChip("🆕 Sin jugar", bib == 4, v -> { prefs.set("biblioteca", 4); buildUi(); }),
+                homeChip("💾 Con partida", bib == 5, v -> { prefs.set("biblioteca", 5); buildUi(); })};
         for (int i = 0; i < views.length; i++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -666,6 +668,8 @@ public class MainActivity extends Activity {
         addDrawerItem(box, "🕘 Recientes", bib == 2, v -> { prefs.set("biblioteca", 2); buildUi(); });
         addDrawerItem(box, "★ Favoritos", bib == 1, v -> { prefs.set("biblioteca", 1); buildUi(); });
         addDrawerItem(box, "🔥 Más jugados", bib == 3, v -> { prefs.set("biblioteca", 3); buildUi(); });
+        addDrawerItem(box, "🆕 Sin jugar", bib == 4, v -> { prefs.set("biblioteca", 4); buildUi(); });
+        addDrawerItem(box, "💾 Con partida (.sav)", bib == 5, v -> { prefs.set("biblioteca", 5); buildUi(); });
         addDrawerItem(box, "＋ Agregar ROMs", false, v -> { closeDrawer(false); pickRoms(); });
         addDrawerItem(box, "🔎 Escanear sistema y SD", false,
                 v -> { closeDrawer(false); requestSystemScan(); });
@@ -1352,7 +1356,13 @@ public class MainActivity extends Activity {
         }
         String sistemaSel = prefs.texto("sistemaSel", "");
         if (!sistemaSel.isEmpty()) roms.removeIf(f -> !sistemaSel.equals(RomPresentation.systemLabel(f)));
-        if (prefs.biblioteca() == 1) roms.removeIf(f -> !prefs.favorito(f.getName()));
+        // v1.45: vista unificada; .sav solo se comprueba en «Con partida»
+        // para no tocar disco por juego en las demás vistas.
+        final int bibView = prefs.biblioteca();
+        if (bibView != 0) roms.removeIf(f -> !SafeLogic.libraryViewMatches(bibView,
+                prefs.favorito(f.getName()), prefs.veces(f.getName()),
+                prefs.segundos(f.getName()), prefs.ultimo(f.getName()),
+                bibView == 5 && hasSav(f)));
         String colSel = prefs.texto("coleccionSel", "");
         if (!colSel.isEmpty()) roms.removeIf(f -> !colSel.equals(prefs.coleccion(f.getName())));
         String tagSel = prefs.texto("etiquetaSel", "");
@@ -1361,7 +1371,6 @@ public class MainActivity extends Activity {
                 if (t.trim().equalsIgnoreCase(tagSel)) return false;
             return true;
         });
-        if (prefs.biblioteca() == 2) roms.removeIf(f -> prefs.ultimo(f.getName()) == 0);
         // Claves de orden calculadas una vez por juego: el comparador ya no
         // lee SharedPreferences ni pasa a minúsculas en cada comparación
         // (con 196 juegos eran miles de lecturas por refresco/búsqueda).
@@ -1407,6 +1416,9 @@ public class MainActivity extends Activity {
                         : !col.isEmpty() ? "La colección «" + col + "» está vacía: limpia los filtros o cambia de colección en ☰."
                         : prefs.biblioteca() == 1 ? "Marca favoritos manteniendo presionado un juego, o limpia los filtros."
                         : prefs.biblioteca() == 2 ? "Aún no has jugado ninguno, o limpia los filtros."
+                        : prefs.biblioteca() == 3 ? "Aún no hay juegos jugados: juega uno o limpia los filtros."
+                        : prefs.biblioteca() == 4 ? "Ya jugaste todos los de esta vista, o limpia los filtros."
+                        : prefs.biblioteca() == 5 ? "Ningún juego de esta vista tiene partida .sav todavía, o limpia los filtros."
                         : hasActiveLibraryFilters() ? "Toca «Limpiar búsqueda y filtros» para volver a Todos."
                         : "Prueba con la vista «Todos» en ☰."));
             }
@@ -1414,6 +1426,8 @@ public class MainActivity extends Activity {
         if (subtitle != null) subtitle.setText(totalRoms == 0
                 ? "Emulador GBA/GB/GBC · núcleo mGBA · ☰ o desliza →"
                 : totalRoms + (totalRoms == 1 ? " juego" : " juegos")
+                        + (prefs.biblioteca() != 0
+                                ? " · " + Prefs.BIBLIOTECA[prefs.biblioteca()] : "")
                         + " · mostrando " + roms.size()
                         + (!searchQuery.isEmpty() ? " · 🔎 «" + searchQuery + "» (☰ para limpiar)"
                                 : hasActiveLibraryFilters() ? " · filtros activos (☰ para limpiar)"

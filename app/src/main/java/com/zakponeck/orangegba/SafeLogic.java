@@ -344,6 +344,25 @@ final class SafeLogic {
                 || (tag != null && !tag.trim().isEmpty());
     }
 
+    /**
+     * Vista de biblioteca (v1.45): 0 Todos, 1 Favoritos, 2 Recientes,
+     * 3 Más jugados (solo jugados de verdad), 4 Sin jugar, 5 Con partida.
+     * Un índice desconocido se trata como Todos para no esconder juegos.
+     */
+    static boolean libraryViewMatches(int biblioteca, boolean favorite,
+                                      int plays, long seconds, long lastPlayed,
+                                      boolean hasSave) {
+        boolean played = plays > 0 || seconds > 0 || lastPlayed > 0;
+        switch (biblioteca) {
+            case 1: return favorite;
+            case 2: return lastPlayed > 0;
+            case 3: return played;
+            case 4: return !played;
+            case 5: return hasSave;
+            default: return true;
+        }
+    }
+
     /** Índice al azar acotado; -1 si la vista actual no tiene juegos. */
     static int randomIndex(int size, long entropy) {
         return size <= 0 ? -1 : (int) Math.floorMod(entropy, (long) size);
