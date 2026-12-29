@@ -2516,8 +2516,12 @@ public class EmulatorActivity extends Activity {
             // v1.18: las posiciones horizontales guardadas de versiones
             // anteriores encimaban R con el menú y L+R/A+B con el marco;
             // se restablecen una vez (vertical y tamaños se conservan).
-            if (prefs.texto("layoutControles", "").isEmpty()) {
-                prefs.set("layoutControles", "2");
+            // v1.44: el layout horizontal nuevo (radios según panel/alto y
+            // centros repartidos) también se aplica una vez sobre lo
+            // guardado; solo se borran posiciones horizontales (sin ":v"),
+            // no vertical, tamaños (bscale) ni ocultos (bhide).
+            if (!"3".equals(prefs.texto("layoutControles", ""))) {
+                prefs.set("layoutControles", "3");
                 android.content.SharedPreferences sp =
                         c.getSharedPreferences("orange", Context.MODE_PRIVATE);
                 android.content.SharedPreferences.Editor e = sp.edit();
@@ -2545,17 +2549,58 @@ public class EmulatorActivity extends Activity {
             return isVertical() ? key + ":v" : key;
         }
 
-        void loadPositions() {
-            // Horizontal: todo dentro de los paneles laterales de la carcasa,
-            // sin encimarse con ↶/☰ arriba a la derecha ni con el marco.
-            float w = getWidth() > 0 ? getWidth()
+        /** Tamaño real de la ventana (la vista puede ir un frame atrás al girar). */
+        private int viewW() {
+            if (rootView != null && rootView.getWidth() > 0) return rootView.getWidth();
+            return getWidth() > 0 ? getWidth()
                     : getResources().getDisplayMetrics().widthPixels;
-            float side = Math.max(0.14f, Math.min(0.30f, horizontalSideWidth((int) w) / w));
+        }
+        private int viewH() {
+            if (rootView != null && rootView.getHeight() > 0) return rootView.getHeight();
+            return getHeight() > 0 ? getHeight()
+                    : getResources().getDisplayMetrics().heightPixels;
+        }
+
+        /**
+         * v1.44: escala horizontal según panel lateral (~20% del ancho) y
+         * alto. Con radios fijos de 30-38dp la cruceta se encimaba, A/B y
+         * L/R/A+B no cabían en el panel y SELECT/START quedaban al borde.
+         * Panel de 175dp o alto de 390dp = tamaño completo; por debajo
+         * todo encoge en proporción (p. ej. 122dp/274dp -> 0.70).
+         */
+        private float horizontalScale(int w, int h) {
+            float byPanel = horizontalSideWidth(w) / (float) dp(175);
+            float byHeight = h / (float) dp(390);
+            return Math.max(0.35f, Math.min(1f, Math.min(byPanel, byHeight)));
+        }
+
+        void loadPositions() {
+            // Horizontal v1.44: pilas repartidas entre la barra superior
+            // (⏸/↶/☰, ~56dp) y el borde inferior, dentro de cada panel:
+            // izquierda L, L+R, cruceta/palanca, SELECT; derecha R, A+B,
+            // A, B, START. Los centros se calculan en píxeles con el radio
+            // ya escalado, así SELECT/START quedan totalmente dentro con
+            // margen y ninguna fila toca a la siguiente.
+            int w = viewW(), h = viewH();
+            float sidePx = horizontalSideWidth(w);
+            float side = Math.min(0.45f, sidePx / w);
             float lc = side / 2f, rc = 1f - side / 2f, off = side * 0.30f;
+            float scale = horizontalScale(w, h);
+            float topY = safeTop + dp(60) + 0.75f * dp(30) * scale;
+            float bottomY = h - safeBottom - dp(10) - 0.75f * dp(26) * scale;
+            float span = Math.max(1f, bottomY - topY);
+            float macroY = topY + span * 0.18f;
+            float dpadY = topY + span * 0.60f;
+            float dpadDy = 1.38f * dp(30) * scale;
+            float aY = topY + span * 0.45f;
+            float bY = topY + span * 0.70f;
             float[][] horiz = {
-                    {lc,0.60f},{lc,0.82f},{lc-off,0.71f},{lc+off,0.71f},
-                    {rc-off*0.8f,0.80f},{rc+off*0.6f,0.62f},{lc,0.24f},{rc,0.24f},
-                    {lc,0.94f},{rc,0.94f},{rc,0.42f},{lc,0.42f},{lc,0.71f}};
+                    {lc,(dpadY - dpadDy) / h},{lc,(dpadY + dpadDy) / h},
+                    {lc-off,dpadY / h},{lc+off,dpadY / h},
+                    {rc-off*0.8f,bY / h},{rc+off*0.6f,aY / h},
+                    {lc,topY / h},{rc,topY / h},
+                    {lc,bottomY / h},{rc,bottomY / h},
+                    {rc,macroY / h},{lc,macroY / h},{lc,dpadY / h}};
             for (int i = 0; i < btns.length; i++) { btns[i].fx = horiz[i][0]; btns[i].fy = horiz[i][1]; btns[i].scale = 1f; }
             if (isVertical()) applyVerticalDefaults();
             for (Btn b : btns) {
@@ -2719,6 +2764,14 @@ public class EmulatorActivity extends Activity {
                 float maxByH = (getHeight() / 2f - dp(3)) / (b.rect ? 0.75f : 1f);
                 r = Math.min(r, Math.max(dp(12), Math.min(maxByW, maxByH)));
             }
+            // v1.44 horizontal: tope por panel/alto. Aunque el tamaño
+            // guardado sea grande (tamanoBotones, botonesGrandes o escala
+            // por botón), en horizontal ningún botón pasa de su radio base
+            // escalado al panel: es lo que evita que se encimen o se corten.
+            // El mínimo táctil de 48dp cede aquí porque en un panel de
+            // ~20% no cabe; vertical conserva tamaño y mínimo como antes.
+            if (!isVertical())
+                r = Math.min(r, dp(b.r) * horizontalScale(viewW(), viewH()));
             return r;
         }
 

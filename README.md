@@ -23,6 +23,12 @@ Interfaz propia con personalización:
   emparejados por Bluetooth, cada quien con su pantalla y su guardado;
   descubrimiento automático de partidas WiFi o IP manual.
 
+## Novedades 1.44 (controles horizontales sin encimarse)
+
+- **Horizontal corregido**: los radios ahora se escalan según el panel lateral (~20% del ancho) y el alto de pantalla, en vez de fijos de 30-38dp. La cruceta ya no se encima, A/B y L/R/A+B caben en su panel y SELECT/START quedan totalmente dentro, con margen abajo.
+- **Centros repartidos por panel**: izquierda L, L+R, cruceta/palanca y SELECT; derecha R, A+B, A, B y START, entre la barra superior (⏸/↶/☰) y el borde inferior. Aunque el tamaño guardado sea grande, en horizontal ningún botón pasa de su radio escalado al panel.
+- Al actualizar, el layout horizontal guardado se restablece **una vez** para recibir el arreglo; vertical, tamaños y botones ocultos se conservan. Vertical revisado: sin cambios. Misma firma, instala encima. Compilado/publicado no es probado en teléfono.
+
 ## Novedades 1.43 (leer ROM desde su archivo original)
 
 - **Cristales y descargas «(1)» ya abren**: las referencias `file://` del escaneo se leen directo por ruta; si Android bloquea una descarga de otra app, se rescata la misma ROM por variantes de nombre y MediaStore, y si aún así no se puede, al tocar Jugar Orange ofrece **elegir el archivo** con el selector del sistema y guarda ese permiso (partida/estados intactos).
