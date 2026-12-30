@@ -20,6 +20,7 @@ import android.provider.Settings;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -824,6 +825,15 @@ public class MainActivity extends Activity {
         drawerScrim.animate().alpha(1f).setDuration(200).start();
         drawerView.setVisibility(View.VISIBLE);
         drawerView.animate().translationX(0).setDuration(220).start();
+        if (isTv()) drawerView.post(() -> {
+            View first = drawerView.findFocus();
+            if (first == null) {
+                java.util.ArrayList<View> all = new java.util.ArrayList<>();
+                drawerView.findViewsWithText(all, "＋ Agregar ROMs",
+                        View.FIND_VIEWS_WITH_TEXT);
+                if (!all.isEmpty()) all.get(0).requestFocus();
+            }
+        });
     }
 
     private void closeDrawer(boolean animate) {
@@ -842,6 +852,79 @@ public class MainActivity extends Activity {
             drawerView.setTranslationX(hidden);
             drawerView.setVisibility(View.GONE);
         }
+    }
+
+
+    /** Fire TV/Android TV: sin táctil, todo debe alcanzarse con D-pad. */
+    private boolean isTv() {
+        android.app.UiModeManager ui = (android.app.UiModeManager)
+                getSystemService(UI_MODE_SERVICE);
+        return (ui != null && ui.getCurrentModeType()
+                == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
+                || getPackageManager().hasSystemFeature("android.software.leanback")
+                || !getPackageManager().hasSystemFeature(
+                        android.content.pm.PackageManager.FEATURE_TOUCHSCREEN);
+    }
+    private android.graphics.drawable.StateListDrawable tvStateDrawable(int radius, int normal) {
+        GradientDrawable focused = new GradientDrawable();
+        focused.setColor(0x55FF8C1A); focused.setCornerRadius(radius);
+        focused.setStroke(dp(3), 0xFFFF8C1A);
+        GradientDrawable base = new GradientDrawable();
+        base.setColor(normal); base.setCornerRadius(radius);
+        base.setStroke(dp(1), 0x33FFFFFF);
+        android.graphics.drawable.StateListDrawable out =
+                new android.graphics.drawable.StateListDrawable();
+        out.addState(new int[]{android.R.attr.state_focused}, focused);
+        out.addState(new int[]{android.R.attr.state_selected}, focused);
+        out.addState(new int[]{}, base);
+        return out;
+    }
+    private GradientDrawable tvFocusDrawable(int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(0x33FF8C1A); d.setCornerRadius(radius);
+        d.setStroke(dp(3), 0xFFFF8C1A);
+        return d;
+    }
+    private void focusTvStart() {
+        if (roms.isEmpty() && emptyAdd != null
+                && emptyAdd.getVisibility() == View.VISIBLE) emptyAdd.requestFocus();
+        else if (grid != null && grid.getVisibility() == View.VISIBLE) {
+            grid.requestFocus(); grid.setSelection(0);
+        } else if (list != null && list.getVisibility() == View.VISIBLE) {
+            list.requestFocus(); list.setSelection(0);
+        }
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            switch (event.getKeyCode()) {
+                case KeyEvent.KEYCODE_MENU:
+                case KeyEvent.KEYCODE_BUTTON_MODE:
+                    if (drawerOpen) closeDrawer(true); else openDrawer();
+                    return true;
+                case KeyEvent.KEYCODE_BUTTON_Y:
+                    openDrawerSearch(); return true;
+                case KeyEvent.KEYCODE_BUTTON_X:
+                    pickRoms(); return true;
+                case KeyEvent.KEYCODE_BUTTON_L1:
+                case KeyEvent.KEYCODE_BUTTON_R1: {
+                    android.widget.AbsListView lv = grid != null
+                            && grid.getVisibility() == View.VISIBLE ? grid : list;
+                    if (lv != null && lv.getVisibility() == View.VISIBLE) {
+                        int step = Math.max(1, lv.getLastVisiblePosition()
+                                - lv.getFirstVisiblePosition());
+                        int next = lv.getSelectedItemPosition()
+                                + (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_R1
+                                        ? step : -step);
+                        lv.requestFocus();
+                        lv.setSelection(Math.max(0,
+                                Math.min(Math.max(0, roms.size() - 1), next)));
+                        return true;
+                    }
+                    break;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override public void onBackPressed() {
@@ -1195,6 +1278,8 @@ public class MainActivity extends Activity {
         grid.setClipToPadding(false);
         grid.setHorizontalSpacing(dp(10)); grid.setVerticalSpacing(dp(12));
         grid.setAdapter(new RomAdapter());
+        grid.setFocusable(true); grid.setFocusableInTouchMode(false);
+        grid.setSelector(tvFocusDrawable(dp(14))); grid.setDrawSelectorOnTop(true);
         root.addView(grid, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
@@ -1205,6 +1290,8 @@ public class MainActivity extends Activity {
         list.setPadding(dp(10), 0, dp(10), dp(16));
         list.setClipToPadding(false);
         list.setAdapter(new RomAdapter());
+        list.setFocusable(true); list.setFocusableInTouchMode(false);
+        list.setSelector(tvFocusDrawable(dp(14))); list.setDrawSelectorOnTop(true);
         root.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         frame.addView(root, new android.widget.FrameLayout.LayoutParams(
@@ -1256,6 +1343,7 @@ public class MainActivity extends Activity {
 
         setContentView(frame);
         frame.requestApplyInsets();
+        if (isTv()) frame.post(this::focusTvStart);
         refresh();
         if (savedScroll > 0) frame.post(() -> {
             if (grid != null && grid.getVisibility() == View.VISIBLE)
@@ -1290,10 +1378,7 @@ public class MainActivity extends Activity {
         // Objetivo táctil mínimo 48x48 dp (☰, ✕, 🔎 y ⋮ de cada tarjeta).
         b.setMinWidth(dp(48));
         b.setFocusable(true);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x26FFFFFF); bg.setCornerRadius(dp(24));
-        bg.setStroke(dp(1), 0x33FFFFFF);
-        b.setBackground(bg);
+        b.setBackground(tvStateDrawable(dp(24), 0x26FFFFFF));
         b.setMinHeight(dp(48));
         b.setPadding(dp(12), dp(4), dp(12), dp(4));
         return b;
@@ -1799,10 +1884,7 @@ public class MainActivity extends Activity {
                 holder.cell.setOrientation(isList ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
                 holder.cell.setGravity(isList ? Gravity.CENTER_VERTICAL : Gravity.CENTER_HORIZONTAL);
                 holder.cell.setPadding(dp(6), dp(6), dp(6), dp(6));
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(0x22FFFFFF); bg.setCornerRadius(dp(14));
-                bg.setStroke(dp(1), 0x22FFFFFF);
-                holder.cell.setBackground(bg);
+                holder.cell.setBackground(tvStateDrawable(dp(14), 0x22FFFFFF));
                 holder.img = new ImageView(MainActivity.this);
                 holder.img.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 holder.cell.addView(holder.img);
@@ -1871,12 +1953,8 @@ public class MainActivity extends Activity {
             boolean highlighted = rom.getName().equals(highlightRom);
             if (highlighted != holder.highlighted) {
                 holder.highlighted = highlighted;
-                GradientDrawable cellBg = new GradientDrawable();
-                cellBg.setColor(highlighted ? 0x38FFFFFF : 0x22FFFFFF);
-                cellBg.setCornerRadius(dp(14));
-                cellBg.setStroke(dp(highlighted ? 2 : 1),
-                        highlighted ? acento() : 0x22FFFFFF);
-                holder.cell.setBackground(cellBg);
+                holder.cell.setBackground(tvStateDrawable(dp(14),
+                        highlighted ? 0x38FFFFFF : 0x22FFFFFF));
             }
             String name = RomPresentation.displayName(rom);
             boolean favorite = isFavorite(rom);
@@ -2689,7 +2767,55 @@ public class MainActivity extends Activity {
         pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         pick.addCategory(Intent.CATEGORY_OPENABLE);
-        startActivityForResult(pick, REQ_ROM);
+        try {
+            startActivityForResult(pick, REQ_ROM);
+        } catch (android.content.ActivityNotFoundException e) {
+            // Fire OS Lite puede no traer selector SAF: explorador interno
+            // navegable con D-pad sobre el almacenamiento compartido.
+            showInternalRomBrowser(Environment.getExternalStorageDirectory());
+        }
+    }
+
+
+    private void showInternalRomBrowser(File dir) {
+        File base = dir != null && dir.isDirectory() ? dir
+                : Environment.getExternalStorageDirectory();
+        File[] all = base.listFiles();
+        java.util.List<File> entries = new ArrayList<>();
+        if (base.getParentFile() != null) entries.add(base.getParentFile());
+        if (all != null) {
+            Arrays.sort(all, (a, b) -> a.isDirectory() != b.isDirectory()
+                    ? (a.isDirectory() ? -1 : 1)
+                    : a.getName().compareToIgnoreCase(b.getName()));
+            for (File f : all) {
+                String n = f.getName().toLowerCase(java.util.Locale.ROOT);
+                if (f.isDirectory() || n.endsWith(".gba") || n.endsWith(".gb")
+                        || n.endsWith(".gbc") || n.endsWith(".sgb")
+                        || n.endsWith(".zip") || n.endsWith(".7z")
+                        || n.endsWith(".rar")) entries.add(f);
+            }
+        }
+        String[] labels = new String[entries.size()];
+        for (int i = 0; i < entries.size(); i++) {
+            File f = entries.get(i);
+            labels[i] = i == 0 && base.getParentFile() != null
+                    && f.equals(base.getParentFile()) ? "⬆ .."
+                    : (f.isDirectory() ? "📁 " : "🎮 ") + f.getName();
+        }
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("Agregar ROMs · " + base.getAbsolutePath())
+                .setItems(labels, (dialog, which) -> {
+                    File chosen = entries.get(which);
+                    if (chosen.isDirectory()) showInternalRomBrowser(chosen);
+                    else {
+                        Intent data = new Intent();
+                        data.setData(Uri.fromFile(chosen));
+                        onActivityResult(REQ_ROM, RESULT_OK, data);
+                    }
+                })
+                .setNegativeButton("Cancelar", null).create();
+        styleOrangeDialog(d).show();
+        if (d.getListView() != null) d.getListView().requestFocus();
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {

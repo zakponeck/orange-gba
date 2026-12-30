@@ -153,11 +153,12 @@ public class EmulatorActivity extends Activity {
         saveFile = new File(saveDir, romFile.getName() + ".sav");
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Prefs.TEMA_FONDO[prefs.tema()]);
+        root.setBackgroundColor(isTv() ? Color.BLACK : Prefs.TEMA_FONDO[prefs.tema()]);
 
         fillBackground = new View(this) {
             private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
             @Override protected void onDraw(Canvas canvas) {
+                if (isTv()) { canvas.drawColor(Color.BLACK); return; }
                 drawFill(canvas, fillPaint, getWidth(), getHeight());
                 if (getHeight() >= getWidth()) drawSpShell(canvas, fillPaint, getWidth(), getHeight());
                 else drawHorizontalShell(canvas, fillPaint, getWidth(), getHeight());
@@ -214,6 +215,7 @@ public class EmulatorActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         applyScreenFilter();
         controls = new ControlsView(this);
+        if (isTv()) controls.setVisibility(View.GONE); // TV: gamepad/remoto, sin táctil
         controls.setContentDescription("Controles táctiles del juego");
         root.addView(controls, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -247,12 +249,14 @@ public class EmulatorActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         tlp.gravity = Gravity.TOP;
         root.addView(top, tlp);
+        if (isTv()) top.setVisibility(View.GONE); // TV: sin barras, menú con ☰/Mode del control
 
         fpsView = new TextView(this);
         fpsView.setTextColor(Color.WHITE); fpsView.setTextSize(13);
         fpsView.setMaxLines(2); fpsView.setLineSpacing(0, 1.05f);
         fpsView.setBackgroundColor(0x66000000); fpsView.setPadding(dp(8), dp(4), dp(8), dp(4));
-        fpsView.setVisibility(prefs.opcion("showFps", false) ? View.VISIBLE : View.GONE);
+        fpsView.setVisibility(!isTv() && prefs.opcion("showFps", false)
+                ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         flp.gravity = Gravity.TOP | Gravity.LEFT; flp.leftMargin = dp(8); flp.topMargin = dp(8);
@@ -288,7 +292,8 @@ public class EmulatorActivity extends Activity {
     private void applyOrientation() {
         // Automática = sensor completo: al voltear el celular cambia solo,
         // sin recrear la actividad (el juego no se reinicia).
-        setRequestedOrientation(prefs.orientacion() == 1 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        setRequestedOrientation(isTv() ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                : prefs.orientacion() == 1 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 : prefs.orientacion() == 2 ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
                 : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
     }
@@ -379,7 +384,16 @@ public class EmulatorActivity extends Activity {
                 new android.graphics.drawable.GradientDrawable();
         bg.setColor(0x66000000); bg.setCornerRadius(dp(14));
         bg.setStroke(dp(1), 0x55FFFFFF);
-        b.setBackground(bg);
+        android.graphics.drawable.StateListDrawable states =
+                new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.GradientDrawable focused =
+                new android.graphics.drawable.GradientDrawable();
+        focused.setColor(0x88FF8C1A); focused.setCornerRadius(dp(14));
+        focused.setStroke(dp(3), 0xFFFF8C1A);
+        states.addState(new int[]{android.R.attr.state_focused}, focused);
+        states.addState(new int[]{}, bg);
+        b.setBackground(states);
+        b.setFocusable(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(48));
         lp.leftMargin = dp(6);
         b.setLayoutParams(lp);
@@ -1169,6 +1183,15 @@ public class EmulatorActivity extends Activity {
     }
 
     private RectF gameRect(int w, int h) {
+        if (isTv()) {
+            // TV automático: pantalla completa, proporción real, fondo negro.
+            // Sin carcasa, skins, colores de marco ni paneles laterales.
+            if (frameW <= 0 || frameH <= 0) return new RectF(0, 0, w, h);
+            float scale = Math.min(w / (float) frameW, h / (float) frameH);
+            float dw = frameW * scale, dh = frameH * scale;
+            return new RectF((w - dw) / 2f, (h - dh) / 2f,
+                    (w + dw) / 2f, (h + dh) / 2f);
+        }
         if (h >= w) {
             // Bajo los botones ↶/☰ (48dp + margen): el marco ya no queda tapado.
             float top = dp(68);
@@ -2316,6 +2339,16 @@ public class EmulatorActivity extends Activity {
         });
     }
 
+    private boolean isTv() {
+        android.app.UiModeManager ui = (android.app.UiModeManager)
+                getSystemService(UI_MODE_SERVICE);
+        return (ui != null && ui.getCurrentModeType()
+                == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
+                || getPackageManager().hasSystemFeature("android.software.leanback")
+                || !getPackageManager().hasSystemFeature(
+                        android.content.pm.PackageManager.FEATURE_TOUCHSCREEN);
+    }
+
     private int gamepadButton(int keyCode) {
         for (int i = 0; i < PAD_ACTIONS.length; i++) {
             int mapped = prefs.gamepadKey(PAD_ACTIONS[i], PAD_DEFAULTS[i]);
@@ -2356,6 +2389,10 @@ public class EmulatorActivity extends Activity {
             remapAction = null;
             paused = false;
             return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_MENU
+                || keyCode == KeyEvent.KEYCODE_BUTTON_MODE) {
+            showMenu(); return true;
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && controls != null && controls.editMode) {
             controls.setEditMode(false);
