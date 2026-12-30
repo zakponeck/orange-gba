@@ -21,13 +21,37 @@ final class RomRef {
     final String entry;   // ruta interna en el archivo, "" si es ROM suelta
     final long size;      // tamaño descomprimido, -1 si no se conoce
     final long crc;       // CRC32 del ZIP, -1 si no aplica
+    final long mtime;     // fecha del original (ms), -1 si no se conoce
 
     RomRef(String kind, String source, String entry, long size, long crc) {
+        this(kind, source, entry, size, crc, -1);
+    }
+
+    RomRef(String kind, String source, String entry, long size, long crc,
+           long mtime) {
         this.kind = kind == null ? "raw" : kind;
         this.source = source == null ? "" : source;
         this.entry = entry == null ? "" : entry;
         this.size = size;
         this.crc = crc;
+        this.mtime = mtime;
+    }
+
+    /**
+     * «Cristales-del-Cielo (2).gba» -> «Cristales-del-Cielo.gba»: el sufijo
+     * « (n)» lo pone el navegador al descargar otra versión del mismo
+     * juego; no es un juego distinto ni debe duplicar la biblioteca.
+     */
+    static String stripCopySuffix(String name) {
+        if (name == null) return "";
+        return name.replaceFirst("\\s*\\(\\d+\\)(?=\\.[^.]+$)", "");
+    }
+
+    /** Mismo juego aunque una copia descargada traiga « (2)», « (3)»… */
+    static boolean sameGameName(String a, String b) {
+        if (a == null || b == null) return false;
+        return stripCopySuffix(baseName(a))
+                .equalsIgnoreCase(stripCopySuffix(baseName(b)));
     }
 
     static boolean isRef(File f) {
@@ -55,7 +79,7 @@ final class RomRef {
         String[] lines = text.split("\n");
         if (lines.length == 0 || !MAGIC.equals(lines[0].trim())) return null;
         String kind = "raw", source = "", entry = "";
-        long size = -1, crc = -1;
+        long size = -1, crc = -1, mtime = -1;
         for (int i = 1; i < lines.length; i++) {
             int eq = lines[i].indexOf('=');
             if (eq <= 0) continue;
@@ -68,11 +92,12 @@ final class RomRef {
                     case "entry": entry = URLDecoder.decode(value, "UTF-8"); break;
                     case "size": size = Long.parseLong(value); break;
                     case "crc": crc = Long.parseLong(value); break;
+                    case "mtime": mtime = Long.parseLong(value); break;
                 }
             } catch (Exception ignored) {}
         }
         if (source.isEmpty()) return null;
-        return new RomRef(kind, source, entry, size, crc);
+        return new RomRef(kind, source, entry, size, crc, mtime);
     }
 
     String encode() {
@@ -82,7 +107,8 @@ final class RomRef {
                     + "source=" + URLEncoder.encode(source, "UTF-8") + "\n"
                     + "entry=" + URLEncoder.encode(entry, "UTF-8") + "\n"
                     + "size=" + size + "\n"
-                    + "crc=" + crc + "\n";
+                    + "crc=" + crc + "\n"
+                    + "mtime=" + mtime + "\n";
         } catch (Exception e) {
             return MAGIC + "\n";
         }

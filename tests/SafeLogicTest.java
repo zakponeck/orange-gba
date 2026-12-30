@@ -341,6 +341,27 @@ public final class SafeLogicTest {
                 "marcador referencia ZIP ida y vuelta");
         check(RomRef.parse("esto no es un marcador") == null,
                 "ROM real no se confunde con referencia");
+        // v1.48: descargas repetidas « (2)» = mismo juego, sin duplicar.
+        check("Cristales-del-Cielo.gba".equals(
+                RomRef.stripCopySuffix("Cristales-del-Cielo (2).gba")),
+                "sufijo (2) de descarga se quita");
+        check("Cristales-del-Cielo.gba".equals(
+                RomRef.stripCopySuffix("Cristales-del-Cielo (12).gba")),
+                "sufijo (12) de descarga se quita");
+        check(RomRef.sameGameName("Cristales-del-Cielo (7).gba",
+                "cristales-del-cielo.gba"), "mismo juego con (7)");
+        check(!RomRef.sameGameName("Cristales-del-Cielo.gba",
+                "Otro-Juego.gba"), "juegos distintos no se fusionan");
+        check("Juego (USA).gba".equals(
+                RomRef.stripCopySuffix("Juego (USA).gba")),
+                "sufijo de región no se quita");
+        RomRef updated = new RomRef("raw",
+                "file:///storage/emulated/0/Download/Cristales-del-Cielo%20(2).gba",
+                "", 4194304L, -1, 123456789L);
+        RomRef updatedBack = RomRef.parse(updated.encode());
+        check(updatedBack != null && updatedBack.size == 4194304L
+                && updatedBack.mtime == 123456789L,
+                "referencia 4 MB con fecha ida y vuelta");
         File dir = Files.createTempDirectory("orange-ref").toFile();
         File marker = new File(dir, "Juego.gba");
         check(ref.writeTo(marker) && marker.length() < 1024

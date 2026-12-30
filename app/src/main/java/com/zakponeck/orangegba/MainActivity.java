@@ -127,6 +127,8 @@ public class MainActivity extends Activity {
     /** Conversión de copias internas a referencias (liberar espacio). */
     private volatile int lastConverted = 0;
     private volatile long lastFreedBytes = 0;
+    /** Duplicados « (2)» fusionados en el último escaneo (v1.48). */
+    private volatile int lastDeduped = 0;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -136,7 +138,12 @@ public class MainActivity extends Activity {
         coverDir = new File(getFilesDir(), "covers"); coverDir.mkdirs();
         // Temporales de sesiones anteriores (multijugador/7z/RAR): nunca
         // deben quedarse ocupando datos como si fueran juegos importados.
-        new Thread(() -> RomLoader.cleanupTemps(this)).start();
+        new Thread(() -> {
+            RomLoader.cleanupTemps(this);
+            // v1.48: duplicados « (2)» de descargas anteriores se
+            // fusionan al abrir, sin esperar a un escaneo.
+            if (dedupeLibraryDuplicates() > 0) postUi(this::refresh);
+        }).start();
         buildUi();
         autoScanSavedFolder();
         handleShortcutIntent(getIntent());
@@ -254,12 +261,17 @@ public class MainActivity extends Activity {
         lastScanError = "";
         lastConverted = 0;
         lastFreedBytes = 0;
+        lastDeduped = 0;
         updateScanUi();
         if (manual) Toast.makeText(this, "🔎 Escaneando ROMs del teléfono, SD y carpetas…",
                 Toast.LENGTH_LONG).show();
         new Thread(() -> {
             int[] counts = {0, 0};
             try {
+                // v1.48: fusionar duplicados « (2)» de descargas anteriores
+                // antes de escanear, para que el escaneo actualice la
+                // entrada única con la versión más reciente.
+                lastDeduped = dedupeLibraryDuplicates();
                 for (Uri tree : savedFolders()) {
                     int[] c = scanFolder(tree);
                     counts[0] += c[0]; counts[1] += c[1];
@@ -283,6 +295,11 @@ public class MainActivity extends Activity {
                                         + "a referencia ZIP/original sin duplicar · liberados "
                                         + SafeLogic.formatBytes(lastFreedBytes)
                                         + " (partidas y estados intactos)"
+                                : "")
+                        + (lastDeduped > 0
+                                ? "\n🧩 " + lastDeduped + " duplicado(s) « (2)» "
+                                        + "fusionado(s) en su juego (partida "
+                                        + "y estados conservados)"
                                 : "");
                 if (!lastScanError.isEmpty()) msg += "\n⚠ " + lastScanError;
                 if (manual || fc[0] > 0 || !lastScanError.isEmpty())
@@ -2700,18 +2717,49 @@ public class MainActivity extends Activity {
      */
     private int addReference(String name, String kind, Uri source, String entry,
                              long size, long crc, boolean overwriteExisting) {
-        String clean = new File(name).getName();
+        // v1.48: «Cristales-del-Cielo (2).gba» es la descarga nueva del
+        // mismo juego, no otro juego: la entrada se llama sin el « (n)».
+        String clean = RomRef.stripCopySuffix(new File(name).getName());
         if (clean.isEmpty() || size > RomRef.MAX_ROM_BYTES) return -1;
-        RomRef ref = new RomRef(kind, source.toString(), entry, size, crc);
+        RomRef ref = new RomRef(kind, source.toString(), entry, size, crc,
+                queryModified(source));
         // Misma referencia ya en biblioteca (aunque tenga nombre (2)).
         File[] all = romDir.listFiles();
         if (all != null) for (File f : all) {
             RomRef old = RomRef.read(f);
             if (old != null && old.source.equals(ref.source)
                     && old.entry.equals(ref.entry)) {
+                // Refrescar tamaño/fecha: el original pudo crecer
+                // (256 KB -> 4 MB) sin cambiar de ruta.
+                if (size > 0 && (old.size != size || old.mtime != ref.mtime))
+                    ref.writeTo(f);
                 recordImport(f, true);
                 return 0;
             }
+        }
+        // Mismo juego con otra copia descargada (« (2)», otra carpeta o
+        // versión de otro tamaño): actualizar la entrada existente en
+        // vez de crear un duplicado. La copia vieja escaneada después
+        // no pisa a la nueva: manda la fecha del archivo original.
+        if (all != null) for (File f : all) {
+            RomRef old = RomRef.read(f);
+            if (old == null || !RomRef.sameGameName(f.getName(), clean))
+                continue;
+            boolean compatible = ("raw".equals(kind) && "raw".equals(old.kind))
+                    || RomRef.sameGameName(entry, old.entry);
+            if (!compatible) continue;
+            long oldMtime = old.mtime > 0 ? old.mtime
+                    : queryModified(Uri.parse(old.source));
+            boolean oldBroken = isBrokenFileSource(old.source);
+            boolean newer = ref.mtime > 0 && (oldMtime <= 0
+                    || ref.mtime >= oldMtime);
+            if (overwriteExisting || oldBroken || newer
+                    || (size > 0 && old.size == size)) {
+                if (ref.writeTo(f)) { recordImport(f, true); return 0; }
+                return -1;
+            }
+            recordImport(f, true);
+            return 0;
         }
         File dst = new File(romDir, clean);
         if (!dst.exists()) {
@@ -2720,28 +2768,151 @@ public class MainActivity extends Activity {
         }
         RomRef oldRef = RomRef.read(dst);
         if (oldRef != null) {
-            boolean sameGame = size <= 0 || oldRef.size <= 0 || oldRef.size == size;
-            if (overwriteExisting || sameGame) {
-                // Actualizar origen (archivo movido/reagregado) sin duplicar.
-                if (ref.writeTo(dst)) { recordImport(dst, true); return 0; }
-                return -1;
-            }
-            return addReferenceUnique(clean, ref);
+            if (ref.writeTo(dst)) { recordImport(dst, true); return 0; }
+            return -1;
         }
-        // Copia interna antigua: convertir solo con tamaño+CRC verificados.
-        if (size > 0 && dst.length() == size && crc >= 0 && crc32File(dst) == crc) {
+        // Copia interna antigua: convertir solo con tamaño+CRC verificados,
+        // o si el original es una versión más reciente y legible del
+        // mismo juego (256 KB interno -> descarga nueva de 4 MB).
+        boolean verifiedCopy = size > 0 && dst.length() == size
+                && crc >= 0 && crc32File(dst) == crc;
+        boolean newerReadable = ref.mtime > dst.lastModified()
+                && isReadableFileSource(source, size);
+        if (verifiedCopy || overwriteExisting || newerReadable) {
             long freed = dst.length();
             if (ref.writeTo(dst)) {
-                lastConverted++;
-                lastFreedBytes += Math.max(0, freed - dst.length());
+                if (verifiedCopy) {
+                    lastConverted++;
+                    lastFreedBytes += Math.max(0, freed - dst.length());
+                }
                 recordImport(dst, true);
                 return 1;
             }
             return -1;
         }
-        // Otro juego con el mismo nombre: referencia con nombre (2), sin
-        // tocar la copia existente ni sus partidas.
+        // Otro juego con el mismo nombre y sin fecha más reciente:
+        // referencia con nombre (2), sin tocar la copia existente.
         return addReferenceUnique(clean, ref);
+    }
+
+    /** Fecha del archivo original (ms) o -1 si Android no la da. */
+    private long queryModified(Uri uri) {
+        try {
+            if (uri != null && ("file".equals(uri.getScheme())
+                    || uri.getScheme() == null) && uri.getPath() != null) {
+                long m = new File(uri.getPath()).lastModified();
+                return m > 0 ? m : -1;
+            }
+            try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int idx = c.getColumnIndex(
+                            DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+                    if (idx >= 0 && !c.isNull(idx)) return c.getLong(idx);
+                }
+            }
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
+    private boolean isBrokenFileSource(String source) {
+        try {
+            Uri uri = Uri.parse(source);
+            if (("file".equals(uri.getScheme()) || uri.getScheme() == null)
+                    && uri.getPath() != null)
+                return !new File(uri.getPath()).isFile();
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private boolean isReadableFileSource(Uri source, long size) {
+        try {
+            if (source != null && ("file".equals(source.getScheme())
+                    || source.getScheme() == null) && source.getPath() != null) {
+                File f = new File(source.getPath());
+                return f.isFile() && f.canRead()
+                        && (size <= 0 || f.length() == size);
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    /**
+     * v1.48: fusiona entradas duplicadas «Juego.gba» + «Juego (2).gba»
+     * creadas por descargas repetidas. Gana la referencia cuyo original
+     * es legible y más reciente; queda la entrada con el nombre limpio,
+     * se borra solo el marcador duplicado (nunca el archivo original) y
+     * la partida/estados del duplicado se mueven si la entrada que
+     * queda no tenía. Devuelve cuántos duplicados se fusionaron.
+     */
+    private int dedupeLibraryDuplicates() {
+        File[] all = romDir == null ? null : romDir.listFiles();
+        if (all == null) return 0;
+        java.util.Map<String, java.util.List<File>> groups =
+                new java.util.LinkedHashMap<>();
+        for (File f : all) {
+            if (RomRef.read(f) == null) continue;
+            String key = RomRef.stripCopySuffix(f.getName())
+                    .toLowerCase(java.util.Locale.ROOT);
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(f);
+        }
+        int merged = 0;
+        for (java.util.List<File> group : groups.values()) {
+            if (group.size() < 2) continue;
+            String baseName = RomRef.stripCopySuffix(group.get(0).getName());
+            File target = new File(romDir, baseName);
+            if (target.exists() && RomRef.read(target) == null)
+                continue; // copia interna con ese nombre: no tocar
+            File winner = null;
+            RomRef winnerRef = null;
+            long winnerScore = Long.MIN_VALUE;
+            for (File f : group) {
+                RomRef ref = RomRef.read(f);
+                if (ref == null) continue;
+                long mtime = ref.mtime > 0 ? ref.mtime
+                        : queryModified(Uri.parse(ref.source));
+                long score = isBrokenFileSource(ref.source)
+                        ? Long.MIN_VALUE / 2
+                        : (mtime > 0 ? mtime : 0);
+                if (score > winnerScore
+                        || (score == winnerScore && winnerRef != null
+                        && ref.size > winnerRef.size)) {
+                    winner = f;
+                    winnerRef = ref;
+                    winnerScore = score;
+                }
+            }
+            if (winnerRef == null || !winnerRef.writeTo(target)) continue;
+            for (File loser : group) {
+                if (loser.getName().equals(target.getName())) continue;
+                moveAssociatedIfAbsent(new File(getFilesDir(), "saves"),
+                        loser.getName() + ".sav", target.getName() + ".sav");
+                moveAssociatedIfAbsent(new File(getFilesDir(), "saves"),
+                        loser.getName() + ".p2.sav",
+                        target.getName() + ".p2.sav");
+                File states = new File(getFilesDir(), "states");
+                for (int slot = 1; slot <= 10; slot++) {
+                    moveAssociatedIfAbsent(states,
+                            loser.getName() + ".state" + slot,
+                            target.getName() + ".state" + slot);
+                    moveAssociatedIfAbsent(states,
+                            loser.getName() + ".state" + slot + ".png",
+                            target.getName() + ".state" + slot + ".png");
+                }
+                moveAssociatedIfAbsent(states, loser.getName() + ".autostate",
+                        target.getName() + ".autostate");
+                if (prefs.veces(target.getName()) <= 0
+                        && prefs.veces(loser.getName()) > 0)
+                    prefs.renombrarRom(loser.getName(), target.getName());
+                if (loser.delete()) merged++;
+            }
+        }
+        return merged;
+    }
+
+    private static void moveAssociatedIfAbsent(File dir, String from, String to) {
+        File src = new File(dir, from);
+        File dst = new File(dir, to);
+        if (src.exists() && !dst.exists()) src.renameTo(dst);
     }
 
     private int addReferenceUnique(String clean, RomRef ref) {
