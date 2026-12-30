@@ -856,14 +856,19 @@ public class MainActivity extends Activity {
 
 
     /** Fire TV/Android TV: sin táctil, todo debe alcanzarse con D-pad. */
+    private Boolean tvModeCache;
     private boolean isTv() {
+        // Cacheado: se consulta al dibujar cada fotograma; en Fire TV Lite
+        // (1 GB) preguntar a UiMode/PackageManager por frame cuesta fluidez.
+        if (tvModeCache != null) return tvModeCache;
         android.app.UiModeManager ui = (android.app.UiModeManager)
                 getSystemService(UI_MODE_SERVICE);
-        return (ui != null && ui.getCurrentModeType()
+        tvModeCache = (ui != null && ui.getCurrentModeType()
                 == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
                 || getPackageManager().hasSystemFeature("android.software.leanback")
                 || !getPackageManager().hasSystemFeature(
                         android.content.pm.PackageManager.FEATURE_TOUCHSCREEN);
+        return tvModeCache;
     }
     private android.graphics.drawable.StateListDrawable tvStateDrawable(int radius, int normal) {
         GradientDrawable focused = new GradientDrawable();

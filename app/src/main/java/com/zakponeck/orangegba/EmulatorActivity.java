@@ -822,7 +822,7 @@ public class EmulatorActivity extends Activity {
                 fpsFrames = 0; fpsWindowStart = fpsNow;
                 if (fpsView != null && prefs.opcion("showFps", false)) {
                     String label = String.format(java.util.Locale.ROOT, "%.1f FPS · %.1f ms", fps, frametimeMs);
-                    runOnUiThread(() -> { fpsView.setVisibility(View.VISIBLE); fpsView.setText(label); });
+                    runOnUiThread(() -> { if (!isTv()) fpsView.setVisibility(View.VISIBLE); fpsView.setText(label); });
                 }
             }
             // Rumble: revisar cada 4 frames basta (mínimo 120 ms entre
@@ -2339,14 +2339,19 @@ public class EmulatorActivity extends Activity {
         });
     }
 
+    private Boolean tvModeCache;
     private boolean isTv() {
+        // Cacheado: se consulta al dibujar cada fotograma; en Fire TV Lite
+        // (1 GB) preguntar a UiMode/PackageManager por frame cuesta fluidez.
+        if (tvModeCache != null) return tvModeCache;
         android.app.UiModeManager ui = (android.app.UiModeManager)
                 getSystemService(UI_MODE_SERVICE);
-        return (ui != null && ui.getCurrentModeType()
+        tvModeCache = (ui != null && ui.getCurrentModeType()
                 == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
                 || getPackageManager().hasSystemFeature("android.software.leanback")
                 || !getPackageManager().hasSystemFeature(
                         android.content.pm.PackageManager.FEATURE_TOUCHSCREEN);
+        return tvModeCache;
     }
 
     private int gamepadButton(int keyCode) {
